@@ -1,6 +1,7 @@
 import type { EmotionInput } from "@/libs/emotion/types";
 import type {
   TKAQuestionInput,
+  TKAQuestionType,
   TKAStatus,
 } from "@/types/tka";
 
@@ -20,6 +21,14 @@ export function isMobileOrTabletUserAgent(userAgent?: string | null): boolean {
   const value = userAgent?.trim().toLowerCase();
   if (!value) return false;
   return DISALLOWED_MOBILE_UA_TOKENS.some((token) => value.includes(token));
+}
+
+export function isTkaDeviceBlockedMessage(
+  message?: string | null,
+): boolean {
+  const value = message?.toLowerCase();
+  if (!value) return false;
+  return value.includes("ponsel") || value.includes("tablet");
 }
 
 export function formatTkaNumber(value: number, digits = 2): string {
@@ -50,67 +59,178 @@ export function shouldSendEmotionBucket(emotion: EmotionInput): boolean {
   return Object.values(emotion.distribution).some((value) => value > 0);
 }
 
-export function validateTkaQuestionDraft(
-  question: TKAQuestionInput,
-): string | null {
-  if (!question.questionText.trim()) {
-    return "Teks soal wajib diisi";
+export type TkaQuestionDraftStatus = "empty" | "incomplete" | "complete";
+
+export interface TkaQuestionDraftCheckable {
+  questionType: TKAQuestionType;
+  questionText: string;
+  options?: Array<{ optionText: string; isCorrect: boolean }>;
+  statements?: Array<{ statementText: string; isTrue: boolean | null }>;
+}
+
+/**
+ * Converts editor HTML into plain text so blank paragraphs (e.g. "<p></p>")
+ * are treated as empty, while math (data-latex) and images still count as
+ * content.
+ */
+export function getTkaRichTextPlain(value?: string | null): string {
+  if (!value) return "";
+  return value
+    .replace(/<[^>]*\bdata-latex="([^"]*)"[^>]*>/g, " $1 ")
+    .replace(/<img\b[^>]*>/gi, " [gambar] ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isTkaQuestionBlank(
+  question: TkaQuestionDraftCheckable,
+): boolean {
+  if (getTkaRichTextPlain(question.questionText)) return false;
+  return (
+    (question.options ?? []).every(
+      (option) => !getTkaRichTextPlain(option.optionText),
+    ) &&
+    (question.statements ?? []).every(
+      (statement) => !getTkaRichTextPlain(statement.statementText),
+    )
+  );
+}
+
+export interface TkaQuestionFieldErrors {
+  questionText?: string;
+  general?: string;
+  options: Record<number, string>;
+  correctAnswer?: string;
+  statements: Record<number, { text?: string; answer?: string }>;
+}
+
+export function getTkaQuestionFieldErrors(
+  question: TkaQuestionDraftCheckable,
+): TkaQuestionFieldErrors {
+  const errors: TkaQuestionFieldErrors = { options: {}, statements: {} };
+
+  if (!getTkaRichTextPlain(question.questionText)) {
+    errors.questionText = "Konten soal wajib diisi.";
   }
 
-  if (question.questionType === "MULTIPLE_CHOICE") {
-    if ((question.statements?.length ?? 0) > 0) {
-      return "Soal pilihan ganda tidak boleh memiliki pernyataan Benar/Salah";
-    }
-    const options = question.options ?? [];
-    if (options.length < 2) {
-      return "Soal pilihan ganda minimal memiliki 2 opsi";
-    }
-    if (options.some((option) => !option.optionText.trim())) {
-      return "Teks opsi tidak boleh kosong";
-    }
-    const correctCount = options.filter((option) => option.isCorrect).length;
-    if (correctCount !== 1) {
-      return "Soal pilihan ganda wajib memiliki tepat 1 kunci jawaban";
-    }
-    return null;
-  }
+  if (
+    question.questionType === "MULTIPLE_CHOICE" ||
+    question.questionType === "MCMA"
+  ) {
+    const isMcma = question.questionType === "MCMA";
 
-  if (question.questionType === "MCMA") {
     if ((question.statements?.length ?? 0) > 0) {
-      return "Soal MCMA tidak boleh memiliki pernyataan Benar/Salah";
+      errors.general = isMcma
+        ? "Soal MCMA tidak boleh memiliki pernyataan Benar/Salah."
+        : "Soal pilihan ganda tidak boleh memiliki pernyataan Benar/Salah.";
     }
+
     const options = question.options ?? [];
     if (options.length < 2) {
-      return "Soal MCMA minimal memiliki 2 opsi";
+      errors.general ??= isMcma
+        ? "Soal MCMA minimal memiliki 2 opsi."
+        : "Soal pilihan ganda minimal memiliki 2 opsi.";
     }
-    if (options.some((option) => !option.optionText.trim())) {
-      return "Teks opsi tidak boleh kosong";
-    }
+
+    options.forEach((option, index) => {
+      if (!getTkaRichTextPlain(option.optionText)) {
+        errors.options[index] = "Opsi jawaban tidak boleh kosong.";
+      }
+    });
+
     const correctCount = options.filter((option) => option.isCorrect).length;
-    if (correctCount < 1) {
-      return "Soal MCMA wajib memiliki minimal 1 kunci jawaban";
+    if (isMcma) {
+      if (correctCount < 1) {
+        errors.correctAnswer = "Silakan pilih minimal 1 jawaban yang benar.";
+      }
+    } else if (correctCount === 0) {
+      errors.correctAnswer = "Silakan pilih jawaban yang benar.";
+    } else if (correctCount > 1) {
+      errors.correctAnswer = "Pilih tepat 1 jawaban yang benar.";
     }
-    return null;
+
+    return errors;
   }
 
   if (question.questionType === "COMPLEX_TRUE_FALSE") {
     if ((question.options?.length ?? 0) > 0) {
-      return "Soal Benar/Salah tidak boleh memiliki opsi pilihan ganda";
+      errors.general =
+        "Soal Benar/Salah tidak boleh memiliki opsi pilihan ganda.";
     }
+
     const statements = question.statements ?? [];
     if (statements.length < 1) {
-      return "Soal Benar/Salah wajib memiliki minimal 1 pernyataan";
+      errors.general ??=
+        "Soal Benar/Salah wajib memiliki minimal 1 pernyataan.";
     }
-    if (statements.some((statement) => !statement.statementText.trim())) {
-      return "Teks pernyataan tidak boleh kosong";
-    }
-    if (statements.some((statement) => typeof statement.isTrue !== "boolean")) {
-      return "Nilai Benar/Salah setiap pernyataan wajib dipilih";
-    }
-    return null;
+
+    statements.forEach((statement, index) => {
+      const statementErrors: { text?: string; answer?: string } = {};
+      if (!getTkaRichTextPlain(statement.statementText)) {
+        statementErrors.text = "Teks pernyataan tidak boleh kosong.";
+      }
+      if (typeof statement.isTrue !== "boolean") {
+        statementErrors.answer = "Pilih Benar atau Salah.";
+      }
+      if (statementErrors.text || statementErrors.answer) {
+        errors.statements[index] = statementErrors;
+      }
+    });
+
+    return errors;
   }
 
-  return "Tipe soal tidak valid";
+  errors.general = "Tipe soal tidak valid.";
+  return errors;
+}
+
+export function hasTkaQuestionFieldErrors(
+  errors: TkaQuestionFieldErrors,
+): boolean {
+  return Boolean(
+    errors.questionText ||
+      errors.general ||
+      errors.correctAnswer ||
+      Object.keys(errors.options).length > 0 ||
+      Object.keys(errors.statements).length > 0,
+  );
+}
+
+export function getTkaQuestionFirstErrorMessage(
+  errors: TkaQuestionFieldErrors,
+): string | null {
+  if (errors.questionText) return errors.questionText;
+  if (errors.general) return errors.general;
+
+  const optionIndex = Object.keys(errors.options)[0];
+  if (optionIndex !== undefined) return errors.options[Number(optionIndex)];
+
+  if (errors.correctAnswer) return errors.correctAnswer;
+
+  const statementIndex = Object.keys(errors.statements)[0];
+  if (statementIndex !== undefined) {
+    const statementErrors = errors.statements[Number(statementIndex)];
+    return statementErrors.text ?? statementErrors.answer ?? null;
+  }
+
+  return null;
+}
+
+export function getTkaQuestionDraftStatus(
+  question: TkaQuestionDraftCheckable,
+): TkaQuestionDraftStatus {
+  if (isTkaQuestionBlank(question)) return "empty";
+  return hasTkaQuestionFieldErrors(getTkaQuestionFieldErrors(question))
+    ? "incomplete"
+    : "complete";
+}
+
+export function validateTkaQuestionDraft(
+  question: TkaQuestionDraftCheckable,
+): string | null {
+  return getTkaQuestionFirstErrorMessage(getTkaQuestionFieldErrors(question));
 }
 
 export function validateTkaPublishGate(input: {

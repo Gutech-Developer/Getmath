@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  getDashboardSidebarRoutesByRole,
   resolveDashboardSidebarRouteKey,
+  getDashboardSidebarRoutesByRole,
 } from "../constant/dashboardSidebarRoutes";
+import {
+  resolveSidebarContent,
+  sidebarContentType,
+} from "../constant/sidebarContentResolver";
 import { resolveTopbarTitle } from "../constant/topbarTitle";
 
 describe("TKA navigation", () => {
@@ -88,5 +92,26 @@ describe("TKA navigation", () => {
         pathname: "/admin/dashboard/manage-tka/abc/analytics/attempt-1",
       }),
     ).toBe("Detail Hasil TKA");
+  });
+
+  it("keeps student exam and result pages under the TKA sidebar menu", () => {
+    expect(
+      resolveDashboardSidebarRouteKey("/student/tka/test-1/exam"),
+    ).toBe("tka");
+    expect(
+      resolveDashboardSidebarRouteKey("/student/tka/test-1/result"),
+    ).toBe("tka");
+    expect(
+      resolveTopbarTitle({ pathname: "/student/tka/test-1/exam" }),
+    ).toBe("Pengerjaan TKA");
+    expect(
+      resolveTopbarTitle({ pathname: "/student/tka/test-1/result" }),
+    ).toBe("Hasil TKA");
+    expect(
+      resolveSidebarContent("/student/tka/test-1/exam").contentType,
+    ).toBe(sidebarContentType.dashboardInit);
+    expect(
+      resolveSidebarContent("/student/tka/test-1/result").contentType,
+    ).toBe(sidebarContentType.dashboardInit);
   });
 });

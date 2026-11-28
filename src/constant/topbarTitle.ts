@@ -113,6 +113,13 @@ export function resolveTopbarTitle({
     return explicitTitle;
   }
 
+  if (/^\/student\/tka\/[^/]+\/exam$/i.test(normalizedPathname)) {
+    return "Pengerjaan TKA";
+  }
+  if (/^\/student\/tka\/[^/]+\/result$/i.test(normalizedPathname)) {
+    return "Hasil TKA";
+  }
+
   if (/^\/(?:teacher|admin)\/dashboard\/manage-tka\/create$/i.test(normalizedPathname)) {
     return "Buat TKA";
   }

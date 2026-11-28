@@ -6,11 +6,11 @@ import { useRouter } from "next/navigation";
 import ChevronLeftIcon from "@/components/atoms/icons/ChevronLeftIcon";
 import PlusIcon from "@/components/atoms/icons/PlusIcon";
 import TrashIcon from "@/components/atoms/icons/TrashIcon";
-import MathText from "@/components/atoms/MathText";
 import { AlertBanner } from "@/components/molecules/AlertBanner";
+import TkaLockConflictModal from "@/components/molecules/tka/TkaLockConflictModal";
 import TkaSchoolPicker from "@/components/molecules/tka/TkaSchoolPicker";
-import TkaTeacherPicker from "@/components/molecules/tka/TkaTeacherPicker";
 import { TKA_STATUS_LABEL } from "@/constant/tka";
+import { useTkaEditLock } from "@/hooks/useTkaEditLock";
 import { getGsFieldErrors, GsApiError } from "@/libs/api";
 import { showToast } from "@/libs/toast";
 import {
@@ -35,11 +35,23 @@ import type {
 } from "@/types/tka";
 import {
   formatTkaDateTime,
+  getTkaQuestionDraftStatus,
+  getTkaQuestionFieldErrors,
+  getTkaQuestionFirstErrorMessage,
+  hasTkaQuestionFieldErrors,
   toDateTimeLocalValue,
   toIsoOrUndefined,
   validateTkaPublishGate,
   validateTkaQuestionDraft,
+  type TkaQuestionDraftStatus,
 } from "@/utils/tka";
+import {
+  getTkaQuestionErrorsFromFieldMap,
+  getTkaQuestionIndicesFromFieldMap,
+  mergeTkaQuestionFieldErrors,
+  parseTkaValidationErrors,
+  scrollToFirstTkaError,
+} from "@/utils/tkaValidationErrors";
 
 const MathEditor = dynamic(() => import("@/components/atoms/MathEditor"), {
   ssr: false,
@@ -72,6 +84,24 @@ interface IQuestionDraft {
 
 const inputClass =
   "w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50 disabled:cursor-not-allowed disabled:bg-[#F9FAFB] disabled:text-[#9CA3AF]";
+
+const QUESTION_STATUS_LABEL: Record<TkaQuestionDraftStatus, string> = {
+  empty: "Belum diisi",
+  incomplete: "Belum lengkap",
+  complete: "Terisi lengkap",
+};
+
+const QUESTION_STATUS_CHIP_CLASS: Record<TkaQuestionDraftStatus, string> = {
+  empty: "border-[#E5E7EB] bg-[#F3F4F6] text-[#6B7280]",
+  incomplete: "border-amber-200 bg-amber-50 text-amber-700",
+  complete: "border-emerald-200 bg-emerald-50 text-emerald-700",
+};
+
+const QUESTION_STATUS_DOT_CLASS: Record<TkaQuestionDraftStatus, string> = {
+  empty: "bg-[#9CA3AF]",
+  incomplete: "bg-amber-500",
+  complete: "bg-emerald-500",
+};
 
 function createOption(): IOptionDraft {
   return { optionText: "", isCorrect: false };
@@ -172,15 +202,19 @@ export default function TeacherCreateTKAContent({
   const [endAt, setEndAt] = useState("");
   const [schoolId, setSchoolId] = useState("");
   const [schoolLabel, setSchoolLabel] = useState("");
-  const [teacherId, setTeacherId] = useState("");
-  const [teacherLabel, setTeacherLabel] = useState("");
   const [questions, setQuestions] = useState<IQuestionDraft[]>([
     createQuestion(),
   ]);
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
   const [questionsDirty, setQuestionsDirty] = useState(false);
+  const [showQuestionErrors, setShowQuestionErrors] = useState(false);
   const [hydrated, setHydrated] = useState(!editId);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [serverFieldErrors, setServerFieldErrors] = useState<
+    Record<string, string>
+  >({});
   const accessCodeRef = useRef<HTMLInputElement | null>(null);
+  const questionPanelRef = useRef<HTMLDivElement | null>(null);
 
   const createMutation = useCreateTka();
   const updateMutation = useUpdateTka(editId ?? "");
@@ -190,11 +224,67 @@ export default function TeacherCreateTKAContent({
     isUploadingImage,
   } = useRichTextUpload();
 
+  const isEditLockEnabled =
+    Boolean(editId) && Boolean(detail) && detail?.status !== "COMPLETED";
+  const editLock = useTkaEditLock({
+    testId: editId ?? "",
+    enabled: isEditLockEnabled,
+    onIdleReleased: () => {
+      showToast.warning("Sesi edit berakhir karena tidak ada aktivitas.");
+      router.replace(listPath);
+    },
+    keepaliveReleaseUrl: editId ? `/api/tka/${editId}/edit-lock` : undefined,
+  });
+
   const joinedCount = analytics?.overview.joinedCount ?? 0;
   const isCompleted = detail?.status === "COMPLETED";
   const isLocked =
     isCompleted || (Boolean(editId) && isAnalyticsLoading) || joinedCount > 0;
   const isSaving = createMutation.isPending || updateMutation.isPending;
+  const isSaveBlockedByLock =
+    isEditLockEnabled && (!editLock.isReady || Boolean(editLock.conflict));
+
+  const questionInputs = useMemo(() => toQuestionInputs(questions), [questions]);
+  const questionStatuses = useMemo(
+    () => questions.map(getTkaQuestionDraftStatus),
+    [questions],
+  );
+  const questionFieldErrors = useMemo(
+    () => questions.map(getTkaQuestionFieldErrors),
+    [questions],
+  );
+  const serverQuestionIndices = useMemo(
+    () => getTkaQuestionIndicesFromFieldMap(serverFieldErrors),
+    [serverFieldErrors],
+  );
+  const serverQuestionIndexSet = useMemo(
+    () => new Set(serverQuestionIndices),
+    [serverQuestionIndices],
+  );
+  const safeActiveIndex = Math.min(
+    activeQuestionIndex,
+    Math.max(questions.length - 1, 0),
+  );
+  const activeQuestionStatus = questionStatuses[safeActiveIndex] ?? "empty";
+  const activeLocalQuestionErrors = questionFieldErrors[safeActiveIndex] ?? {
+    options: {},
+    statements: {},
+  };
+  const activeServerQuestionErrors = useMemo(
+    () => getTkaQuestionErrorsFromFieldMap(serverFieldErrors, safeActiveIndex),
+    [serverFieldErrors, safeActiveIndex],
+  );
+  const activeFieldErrors = mergeTkaQuestionFieldErrors(
+    activeServerQuestionErrors,
+    activeLocalQuestionErrors,
+  );
+  const showActiveQuestionErrors =
+    (showQuestionErrors || serverQuestionIndexSet.has(safeActiveIndex)) &&
+    hasTkaQuestionFieldErrors(activeFieldErrors);
+  const hasAnyQuestionErrors =
+    (showQuestionErrors &&
+      questionFieldErrors.some(hasTkaQuestionFieldErrors)) ||
+    serverQuestionIndices.length > 0;
 
   useEffect(() => {
     if (!editId || !detail || hydrated) return;
@@ -208,13 +298,12 @@ export default function TeacherCreateTKAContent({
     setEndAt(toDateTimeLocalValue(detail.endAt));
     setSchoolId(detail.schoolId);
     setSchoolLabel(detail.schoolName);
-    setTeacherId(detail.teacherId ?? "");
-    setTeacherLabel(detail.teacherName ?? "");
     setQuestions(
       detail.questions.length > 0
         ? detail.questions.map(hydrateQuestion)
         : [createQuestion()],
     );
+    setActiveQuestionIndex(0);
     setQuestionsDirty(false);
     setHydrated(true);
   }, [detail, editId, hydrated]);
@@ -228,16 +317,53 @@ export default function TeacherCreateTKAContent({
     ) as TKAStatus[];
   }, [detail?.status, editId, isLocked]);
 
+  const clearFieldErrors = (
+    predicate: (field: string) => boolean,
+  ) => {
+    const filterErrors = (current: Record<string, string>) => {
+      const entries = Object.entries(current).filter(
+        ([field]) => !predicate(field),
+      );
+      if (entries.length === Object.keys(current).length) return current;
+      return Object.fromEntries(entries);
+    };
+    setFieldErrors(filterErrors);
+    setServerFieldErrors(filterErrors);
+  };
+
+  const clearFieldError = (field: string) => {
+    clearFieldErrors((current) => current === field);
+  };
+
+  const clearQuestionFieldErrors = (questionIndex: number) => {
+    const prefix = `questions[${questionIndex}]`;
+    clearFieldErrors(
+      (field) => field === "questions" || field.startsWith(prefix),
+    );
+  };
+
+  const clearAllQuestionFieldErrors = () => {
+    clearFieldErrors(
+      (field) => field === "questions" || field.startsWith("questions["),
+    );
+  };
+
   const updateQuestion = (
     questionId: string,
     updater: (question: IQuestionDraft) => IQuestionDraft,
   ) => {
+    const questionIndex = questions.findIndex(
+      (question) => question.id === questionId,
+    );
     setQuestions((current) =>
       current.map((question) =>
         question.id === questionId ? updater(question) : question,
       ),
     );
     setQuestionsDirty(true);
+    if (questionIndex >= 0) {
+      clearQuestionFieldErrors(questionIndex);
+    }
   };
 
   const updateQuestionType = (
@@ -324,18 +450,56 @@ export default function TeacherCreateTKAContent({
     }));
   };
 
+  const scrollToQuestionPanel = () => {
+    requestAnimationFrame(() => {
+      questionPanelRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  };
+
+  const goToQuestion = (nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= questions.length) return;
+    if (nextIndex === safeActiveIndex) return;
+
+    if (!isLocked && !isCompleted && activeQuestionStatus === "incomplete") {
+      const error = validateTkaQuestionDraft(questions[safeActiveIndex]);
+      showToast.warning(
+        `Soal ${safeActiveIndex + 1} belum lengkap: ${
+          error ?? "periksa kembali isian soal"
+        }`,
+      );
+    }
+
+    setActiveQuestionIndex(nextIndex);
+    scrollToQuestionPanel();
+  };
+
   const addQuestion = () => {
     setQuestions((current) => [...current, createQuestion()]);
     setQuestionsDirty(true);
+    clearAllQuestionFieldErrors();
+    setActiveQuestionIndex(questions.length);
+    scrollToQuestionPanel();
   };
 
   const removeQuestion = (questionId: string) => {
+    if (questions.length <= 1) return;
+    const removeIndex = questions.findIndex(
+      (question) => question.id === questionId,
+    );
     setQuestions((current) =>
-      current.length <= 1
-        ? current
-        : current.filter((question) => question.id !== questionId),
+      current.filter((question) => question.id !== questionId),
     );
     setQuestionsDirty(true);
+    clearAllQuestionFieldErrors();
+    setActiveQuestionIndex((current) => {
+      if (removeIndex < 0) return current;
+      if (removeIndex < current) return current - 1;
+      return Math.min(current, questions.length - 2);
+    });
+    scrollToQuestionPanel();
   };
 
   const validateForm = (questionInputs: TKAQuestionInput[]) => {
@@ -375,20 +539,24 @@ export default function TeacherCreateTKAContent({
       errors.endAt = "Waktu mulai harus lebih awal dari waktu selesai";
     }
 
+    let firstInvalidQuestionIndex: number | null = null;
+
     for (let index = 0; index < questions.length; index++) {
-      const draft = questions[index];
-      if (
-        draft.questionType === "COMPLEX_TRUE_FALSE" &&
-        draft.statements.some((statement) => statement.isTrue === null)
-      ) {
-        errors.questions = `Soal ${index + 1}: pilih Benar/Salah untuk semua pernyataan`;
-        break;
-      }
-      const questionError = validateTkaQuestionDraft(questionInputs[index]);
+      const questionError = validateTkaQuestionDraft(questions[index]);
       if (questionError) {
-        errors.questions = `Soal ${index + 1}: ${questionError}`;
+        errors.questions = `Lengkapi seluruh isian pada soal nomor ${
+          index + 1
+        }: ${questionError}`;
+        firstInvalidQuestionIndex = index;
         break;
       }
+    }
+
+    setShowQuestionErrors(firstInvalidQuestionIndex !== null);
+
+    if (firstInvalidQuestionIndex !== null) {
+      setActiveQuestionIndex(firstInvalidQuestionIndex);
+      scrollToQuestionPanel();
     }
 
     const publishError = validateTkaPublishGate({
@@ -402,17 +570,40 @@ export default function TeacherCreateTKAContent({
     }
 
     setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    return errors;
   };
 
-  const handleSave = () => {
+  const persistTka = (keepEditing: boolean) => {
     if (isCompleted) return;
 
-    const questionInputs = toQuestionInputs(questions);
-    if (!validateForm(questionInputs)) {
-      showToast.error("Periksa kembali isian TKA");
+    if (isEditLockEnabled && !editLock.lockToken) {
+      showToast.error(
+        "Kunci edit belum diperoleh. Muat ulang halaman lalu coba lagi.",
+      );
       return;
     }
+
+    const errors = validateForm(questionInputs);
+    if (Object.keys(errors).length > 0) {
+      const questionMessages = questionFieldErrors.flatMap(
+        (fieldErrors, index) => {
+          const message = getTkaQuestionFirstErrorMessage(fieldErrors);
+          return message ? [`Soal ${index + 1}: ${message}`] : [];
+        },
+      );
+      const settingMessages = Object.entries(errors)
+        .filter(([field]) => field !== "questions")
+        .map(([, message]) => message);
+      const messages = [...new Set([...questionMessages, ...settingMessages])];
+
+      showToast.error(messages[0] ?? "Periksa kembali isian TKA", {
+        description:
+          messages.length > 1 ? messages.slice(1).join(" • ") : undefined,
+      });
+      return;
+    }
+
+    setServerFieldErrors({});
 
     if (isLocked && questionsDirty) {
       showToast.error(
@@ -438,7 +629,6 @@ export default function TeacherCreateTKAContent({
         ...(role === "admin"
           ? {
               schoolId,
-              teacherId: teacherId || undefined,
             }
           : {}),
       };
@@ -463,6 +653,14 @@ export default function TeacherCreateTKAContent({
       endAt: endIso,
     };
 
+    if (isEditLockEnabled && editLock.lockToken) {
+      payload.lockToken = editLock.lockToken;
+      if (editLock.editVersion !== undefined) {
+        payload.expectedVersion = editLock.editVersion;
+      }
+      payload.keepLock = keepEditing;
+    }
+
     if (!isLocked) {
       payload.durationMinutes = Number(durationMinutes);
       if (questionsDirty) {
@@ -471,7 +669,37 @@ export default function TeacherCreateTKAContent({
     }
 
     updateMutation.mutate(payload, {
-      onSuccess: () => {
+      onSuccess: (updated) => {
+        if (keepEditing && updated.status !== "COMPLETED") {
+          editLock.syncEditVersion(updated.editVersion);
+          editLock.continueEditing();
+          setTitle(updated.title);
+          setDescription(updated.description ?? "");
+          setSchoolYear(updated.schoolYear ?? "");
+          setDurationMinutes(String(updated.durationMinutes));
+          setStatus(updated.status);
+          setAccessCode("");
+          setStartAt(toDateTimeLocalValue(updated.startAt));
+          setEndAt(toDateTimeLocalValue(updated.endAt));
+          setSchoolId(updated.schoolId);
+          setSchoolLabel(updated.schoolName);
+          setQuestions(
+            updated.questions.length > 0
+              ? updated.questions.map(hydrateQuestion)
+              : [createQuestion()],
+          );
+          setActiveQuestionIndex((current) =>
+            Math.min(current, Math.max(updated.questions.length - 1, 0)),
+          );
+          setQuestionsDirty(false);
+          setFieldErrors({});
+          setServerFieldErrors({});
+          setShowQuestionErrors(false);
+          showToast.success("TKA berhasil disimpan");
+          return;
+        }
+
+        editLock.markReleasedAfterSave();
         showToast.success("TKA berhasil diperbarui");
         router.push(listPath);
       },
@@ -479,12 +707,30 @@ export default function TeacherCreateTKAContent({
     });
   };
 
+  const handleSave = () => persistTka(false);
+  const handleSaveAndContinue = () => persistTka(true);
+
   const handleMutationError = (error: Error) => {
     if (error instanceof GsApiError) {
+      if (editLock.reportLockConflict(error)) return;
+
+      const apiFieldErrors = getGsFieldErrors(error.errors);
+      const parsed = parseTkaValidationErrors(apiFieldErrors);
       const nextErrors: Record<string, string> = {};
-      for (const fieldError of getGsFieldErrors(error.errors)) {
+      for (const fieldError of apiFieldErrors) {
         nextErrors[fieldError.field] = fieldError.message;
       }
+
+      setServerFieldErrors(parsed.fieldMap);
+      setShowQuestionErrors(parsed.questionIndices.length > 0);
+
+      const firstQuestionIndex = parsed.questionIndices.find(
+        (index) => index >= 0 && index < questions.length,
+      );
+      if (firstQuestionIndex !== undefined) {
+        setActiveQuestionIndex(firstQuestionIndex);
+      }
+
       if (
         error.status === 409 &&
         error.message.toLowerCase().includes("kode akses")
@@ -495,7 +741,15 @@ export default function TeacherCreateTKAContent({
           behavior: "smooth",
           block: "center",
         });
+      } else if (parsed.firstErrorField) {
+        const firstErrorField = parsed.firstErrorField;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            scrollToFirstTkaError(firstErrorField);
+          });
+        });
       }
+
       setFieldErrors(nextErrors);
     }
     showToast.error(error.message);
@@ -540,8 +794,8 @@ export default function TeacherCreateTKAContent({
           </h1>
           <p className="mt-1 text-sm text-[#9CA3AF]">
             {role === "admin"
-              ? "Atur TKA untuk sekolah dan guru target"
-              : "TKA akan otomatis terhubung ke profil gurumu"}
+              ? "Atur TKA untuk sekolah target"
+              : "TKA akan otomatis terhubung ke sekolahmu"}
           </p>
         </div>
 
@@ -549,7 +803,7 @@ export default function TeacherCreateTKAContent({
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || isSaveBlockedByLock}
             className="rounded-2xl bg-lottie-teal px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
           >
             {isSaving ? "Menyimpan..." : "Simpan TKA"}
@@ -565,6 +819,45 @@ export default function TeacherCreateTKAContent({
         </AlertBanner>
       )}
 
+      {isEditLockEnabled &&
+        !editLock.conflict &&
+        !editLock.isReady &&
+        !editLock.acquisitionError && (
+          <AlertBanner variant="info">
+            Mengambil kunci edit TKA...
+          </AlertBanner>
+        )}
+
+      {isEditLockEnabled &&
+        !editLock.conflict &&
+        !editLock.isReady &&
+        editLock.acquisitionError && (
+          <AlertBanner
+            variant="error"
+            action={{
+              label: "Coba Lagi",
+              onClick: () => {
+                void editLock.retryAcquire();
+              },
+            }}
+          >
+            {editLock.acquisitionError}
+          </AlertBanner>
+        )}
+
+      {editLock.idleWarningSecondsLeft !== null && (
+        <AlertBanner
+          variant="warning"
+          action={{
+            label: "Lanjutkan Mengedit",
+            onClick: editLock.continueEditing,
+          }}
+        >
+          Tidak ada aktivitas terdeteksi. Sesi edit akan berakhir dalam{" "}
+          {editLock.idleWarningSecondsLeft} detik agar guru lain dapat mengedit.
+        </AlertBanner>
+      )}
+
       <section className="getmath-card space-y-4 p-5">
         <div className="space-y-1.5">
           <label className="text-sm font-semibold text-[#4B5563]">
@@ -572,7 +865,11 @@ export default function TeacherCreateTKAContent({
           </label>
           <input
             value={title}
-            onChange={(event) => setTitle(event.target.value)}
+            data-error-field="title"
+            onChange={(event) => {
+              setTitle(event.target.value);
+              clearFieldError("title");
+            }}
             maxLength={255}
             disabled={isCompleted}
             className={cn(inputClass, fieldErrors.title && "border-rose-400")}
@@ -589,13 +886,24 @@ export default function TeacherCreateTKAContent({
           </label>
           <textarea
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            data-error-field="description"
+            onChange={(event) => {
+              setDescription(event.target.value);
+              clearFieldError("description");
+            }}
             maxLength={2000}
             rows={3}
             disabled={isCompleted}
-            className={cn(inputClass, "resize-none")}
+            className={cn(
+              inputClass,
+              "resize-none",
+              fieldErrors.description && "border-rose-400",
+            )}
             placeholder="Deskripsi singkat TKA..."
           />
+          {fieldErrors.description && (
+            <p className="text-xs text-rose-600">{fieldErrors.description}</p>
+          )}
         </div>
 
         <div className="grid gap-4 md:grid-cols-2">
@@ -605,12 +913,22 @@ export default function TeacherCreateTKAContent({
             </label>
             <input
               value={schoolYear}
-              onChange={(event) => setSchoolYear(event.target.value)}
+              data-error-field="schoolYear"
+              onChange={(event) => {
+                setSchoolYear(event.target.value);
+                clearFieldError("schoolYear");
+              }}
               maxLength={50}
               disabled={isCompleted}
-              className={inputClass}
+              className={cn(
+                inputClass,
+                fieldErrors.schoolYear && "border-rose-400",
+              )}
               placeholder="2026/2027"
             />
+            {fieldErrors.schoolYear && (
+              <p className="text-xs text-rose-600">{fieldErrors.schoolYear}</p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -622,7 +940,11 @@ export default function TeacherCreateTKAContent({
               min={1}
               max={600}
               value={durationMinutes}
-              onChange={(event) => setDurationMinutes(event.target.value)}
+              data-error-field="durationMinutes"
+              onChange={(event) => {
+                setDurationMinutes(event.target.value);
+                clearFieldError("durationMinutes");
+              }}
               disabled={isCompleted || (isLocked && Boolean(editId))}
               className={cn(
                 inputClass,
@@ -642,9 +964,17 @@ export default function TeacherCreateTKAContent({
             </label>
             <select
               value={status}
-              onChange={(event) => setStatus(event.target.value as TKAStatus)}
+              data-error-field="status"
+              onChange={(event) => {
+                setStatus(event.target.value as TKAStatus);
+                clearFieldError("status");
+                clearFieldError("publish");
+              }}
               disabled={isCompleted}
-              className={inputClass}
+              className={cn(
+                inputClass,
+                fieldErrors.status && "border-rose-400",
+              )}
             >
               {statusOptions.map((option) => (
                 <option key={option} value={option}>
@@ -652,6 +982,9 @@ export default function TeacherCreateTKAContent({
                 </option>
               ))}
             </select>
+            {fieldErrors.status && (
+              <p className="text-xs text-rose-600">{fieldErrors.status}</p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -661,7 +994,11 @@ export default function TeacherCreateTKAContent({
             <input
               ref={accessCodeRef}
               value={accessCode}
-              onChange={(event) => setAccessCode(event.target.value)}
+              data-error-field="accessCode"
+              onChange={(event) => {
+                setAccessCode(event.target.value);
+                clearFieldError("accessCode");
+              }}
               disabled={isCompleted}
               maxLength={50}
               className={cn(
@@ -686,10 +1023,21 @@ export default function TeacherCreateTKAContent({
             <input
               type="datetime-local"
               value={startAt}
-              onChange={(event) => setStartAt(event.target.value)}
+              data-error-field="startAt"
+              onChange={(event) => {
+                setStartAt(event.target.value);
+                clearFieldError("startAt");
+                clearFieldError("publish");
+              }}
               disabled={isCompleted}
-              className={inputClass}
+              className={cn(
+                inputClass,
+                fieldErrors.startAt && "border-rose-400",
+              )}
             />
+            {fieldErrors.startAt && (
+              <p className="text-xs text-rose-600">{fieldErrors.startAt}</p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -699,7 +1047,12 @@ export default function TeacherCreateTKAContent({
             <input
               type="datetime-local"
               value={endAt}
-              onChange={(event) => setEndAt(event.target.value)}
+              data-error-field="endAt"
+              onChange={(event) => {
+                setEndAt(event.target.value);
+                clearFieldError("endAt");
+                clearFieldError("publish");
+              }}
               disabled={isCompleted}
               className={cn(inputClass, fieldErrors.endAt && "border-rose-400")}
             />
@@ -709,7 +1062,7 @@ export default function TeacherCreateTKAContent({
           </div>
 
           {role === "admin" && (
-            <div className="space-y-1.5">
+            <div className="space-y-1.5" data-error-field="schoolId">
               <label className="text-sm font-semibold text-[#4B5563]">
                 Sekolah <span className="text-[#EF4444]">*</span>
               </label>
@@ -725,8 +1078,7 @@ export default function TeacherCreateTKAContent({
                   onChange={(nextSchoolId, nextSchoolLabel) => {
                     setSchoolId(nextSchoolId);
                     setSchoolLabel(nextSchoolLabel);
-                    setTeacherId("");
-                    setTeacherLabel("");
+                    clearFieldError("schoolId");
                   }}
                   required
                   disabled={isCompleted}
@@ -734,30 +1086,6 @@ export default function TeacherCreateTKAContent({
               )}
               {fieldErrors.schoolId && (
                 <p className="text-xs text-rose-600">{fieldErrors.schoolId}</p>
-              )}
-            </div>
-          )}
-
-          {role === "admin" && (
-            <div className="space-y-1.5">
-              <label className="text-sm font-semibold text-[#4B5563]">
-                Guru
-              </label>
-              {editId ? (
-                <input
-                  value={detail?.teacherName ?? "Tanpa Guru / Milik Sekolah"}
-                  disabled
-                  className={inputClass}
-                />
-              ) : (
-                <TkaTeacherPicker
-                  schoolId={schoolId}
-                  valueLabel={teacherLabel}
-                  onChange={(nextTeacherId, nextTeacherLabel) => {
-                    setTeacherId(nextTeacherId);
-                    setTeacherLabel(nextTeacherLabel);
-                  }}
-                />
               )}
             </div>
           )}
@@ -802,19 +1130,132 @@ export default function TeacherCreateTKAContent({
             type="button"
             onClick={addQuestion}
             disabled={isCompleted || isLocked}
-            className="inline-flex items-center gap-2 rounded-xl bg-lottie-teal/10 px-4 py-2 text-sm font-semibold text-lottie-teal disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-lottie-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
             <PlusIcon className="h-4 w-4" /> Tambah Soal
           </button>
         </div>
 
-        {questions.map((question, questionIndex) => (
-          <article key={question.id} className="getmath-card space-y-4 p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <aside className="getmath-card h-fit space-y-3 p-4 lg:sticky lg:top-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-[#111827]">
+                Navigasi Soal
+              </p>
+              <span className="text-xs text-[#9CA3AF]">
+                {questions.length} soal
+              </span>
+            </div>
+
+            <div
+              className="grid grid-cols-6 gap-2 sm:grid-cols-8 lg:grid-cols-4"
+              role="group"
+              aria-label="Navigasi soal"
+            >
+              {questions.map((question, questionIndex) => {
+                const status = questionStatuses[questionIndex] ?? "empty";
+                const isActive = questionIndex === safeActiveIndex;
+                const hasErrors =
+                  serverQuestionIndexSet.has(questionIndex) ||
+                  (showQuestionErrors &&
+                    hasTkaQuestionFieldErrors(
+                      questionFieldErrors[questionIndex],
+                    ));
+                const statusLabel = hasErrors
+                  ? "Perlu diperbaiki"
+                  : QUESTION_STATUS_LABEL[status];
+                return (
+                  <button
+                    key={question.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    aria-label={`Soal ${questionIndex + 1} - ${statusLabel}`}
+                    title={`Soal ${questionIndex + 1} - ${statusLabel}`}
+                    onClick={() => goToQuestion(questionIndex)}
+                    className={cn(
+                      "flex h-10 items-center justify-center rounded-xl border text-sm font-semibold transition",
+                      isActive
+                        ? hasErrors
+                          ? "border-rose-500 bg-lottie-teal text-white shadow-sm ring-2 ring-rose-300 ring-offset-1"
+                          : "border-lottie-teal bg-lottie-teal text-white shadow-sm ring-2 ring-lottie-teal/30 ring-offset-1"
+                        : hasErrors
+                          ? "border-rose-300 bg-rose-50 text-rose-700 hover:border-rose-400"
+                          : status === "complete"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-300"
+                            : status === "incomplete"
+                              ? "border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-300"
+                              : "border-[#E5E7EB] bg-white text-[#9CA3AF] hover:border-[#D1D5DB] hover:text-[#6B7280]",
+                    )}
+                  >
+                    {questionIndex + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1.5 border-t border-[#E5E7EB] pt-3">
+              {(
+                ["complete", "incomplete", "empty"] as TkaQuestionDraftStatus[]
+              ).map((status) => (
+                <p
+                  key={status}
+                  className="flex items-center gap-2 text-xs text-[#6B7280]"
+                >
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full",
+                      QUESTION_STATUS_DOT_CLASS[status],
+                    )}
+                  />
+                  {QUESTION_STATUS_LABEL[status]}
+                </p>
+              ))}
+              {hasAnyQuestionErrors && (
+                <p className="flex items-center gap-2 text-xs text-[#6B7280]">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                  Perlu diperbaiki
+                </p>
+              )}
+            </div>
+          </aside>
+
+          <div ref={questionPanelRef} className="scroll-mt-4">
+            {questions.map((question, questionIndex) => {
+              if (questionIndex !== safeActiveIndex) return null;
+              return (
+          <article key={question.id} className="getmath-card space-y-4 p-5" data-error-question={questionIndex}>
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
               <div className="flex items-center gap-3">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
                   {questionIndex + 1}
                 </span>
+                <div>
+                  <p className="text-sm font-semibold text-[#111827]">
+                    Soal {questionIndex + 1} dari {questions.length}
+                  </p>
+                  <span
+                    className={cn(
+                      "mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+                      showActiveQuestionErrors
+                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                        : QUESTION_STATUS_CHIP_CLASS[activeQuestionStatus],
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        showActiveQuestionErrors
+                          ? "bg-rose-500"
+                          : QUESTION_STATUS_DOT_CLASS[activeQuestionStatus],
+                      )}
+                    />
+                    {showActiveQuestionErrors
+                      ? "Perlu diperbaiki"
+                      : QUESTION_STATUS_LABEL[activeQuestionStatus]}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={question.questionType}
                   onChange={(event) =>
@@ -830,18 +1271,30 @@ export default function TeacherCreateTKAContent({
                   <option value="MCMA">Pilihan Ganda Kompleks (MCMA)</option>
                   <option value="COMPLEX_TRUE_FALSE">Benar/Salah Kompleks</option>
                 </select>
+                <button
+                  type="button"
+                  onClick={() => removeQuestion(question.id)}
+                  disabled={isCompleted || isLocked || questions.length <= 1}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm font-semibold text-[#DC2626] disabled:opacity-40"
+                >
+                  <TrashIcon className="h-4 w-4" /> Hapus
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => removeQuestion(question.id)}
-                disabled={isCompleted || isLocked || questions.length <= 1}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm font-semibold text-[#DC2626] disabled:opacity-40"
-              >
-                <TrashIcon className="h-4 w-4" /> Hapus
-              </button>
             </div>
 
-            <div className="space-y-1.5">
+            {showActiveQuestionErrors && (
+              <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                Lengkapi seluruh isian pada soal nomor {questionIndex + 1}.
+                {activeFieldErrors.general
+                  ? ` ${activeFieldErrors.general}`
+                  : ""}
+              </p>
+            )}
+
+            <div
+              className="space-y-1.5"
+              data-error-field={`questions[${questionIndex}].questionText`}
+            >
               <label className="text-sm font-semibold text-[#4B5563]">
                 Pertanyaan <span className="text-[#EF4444]">*</span>
               </label>
@@ -859,24 +1312,32 @@ export default function TeacherCreateTKAContent({
                 isUploadingImage={isUploadingImage}
                 onImageUpload={handleImageUpload}
                 onImageDelete={handleImageDelete}
+                className={cn(
+                  showActiveQuestionErrors &&
+                    activeFieldErrors.questionText &&
+                    "ring-2 ring-rose-300",
+                )}
               />
+              {showActiveQuestionErrors && activeFieldErrors.questionText && (
+                <p className="text-xs font-medium text-rose-600">
+                  {activeFieldErrors.questionText}
+                </p>
+              )}
             </div>
 
             {question.questionType !== "COMPLEX_TRUE_FALSE" ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-[#4B5563]">
-                    Opsi Jawaban
+              <div
+                className="space-y-3"
+                data-error-field={`questions[${questionIndex}].options`}
+              >
+                <p className="text-sm font-semibold text-[#4B5563]">
+                  Opsi Jawaban
+                </p>
+                {showActiveQuestionErrors && activeFieldErrors.correctAnswer && (
+                  <p className="text-xs font-medium text-rose-600">
+                    {activeFieldErrors.correctAnswer}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => addOption(question.id)}
-                    disabled={isCompleted || isLocked}
-                    className="text-sm font-semibold text-lottie-teal disabled:opacity-40"
-                  >
-                    + Tambah opsi
-                  </button>
-                </div>
+                )}
                 {question.options.map((option, optionIndex) => (
                   <div
                     key={`${question.id}-option-${optionIndex}`}
@@ -905,9 +1366,17 @@ export default function TeacherCreateTKAContent({
                         }))
                       }
                       disabled={isCompleted || isLocked}
-                      className="mt-3 h-4 w-4 accent-lottie-teal"
+                      className={cn(
+                        "mt-3 h-4 w-4 accent-lottie-teal",
+                        showActiveQuestionErrors &&
+                          activeFieldErrors.correctAnswer &&
+                          "ring-2 ring-rose-300",
+                      )}
                     />
-                    <div className="flex-1">
+                    <div
+                      className="flex-1"
+                      data-error-field={`questions[${questionIndex}].options[${optionIndex}].optionText`}
+                    >
                       <MathEditor
                         key={`${question.id}-option-${optionIndex}-editor`}
                         value={option.optionText}
@@ -921,7 +1390,18 @@ export default function TeacherCreateTKAContent({
                         isUploadingImage={isUploadingImage}
                         onImageUpload={handleImageUpload}
                         onImageDelete={handleImageDelete}
+                        className={cn(
+                          showActiveQuestionErrors &&
+                            activeFieldErrors.options[optionIndex] &&
+                            "ring-2 ring-rose-300",
+                        )}
                       />
+                      {showActiveQuestionErrors &&
+                        activeFieldErrors.options[optionIndex] && (
+                          <p className="mt-1 text-xs font-medium text-rose-600">
+                            {activeFieldErrors.options[optionIndex]}
+                          </p>
+                        )}
                     </div>
                     <button
                       type="button"
@@ -938,22 +1418,23 @@ export default function TeacherCreateTKAContent({
                     </button>
                   </div>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => addOption(question.id)}
+                  disabled={isCompleted || isLocked}
+                  className="ml-6 inline-flex items-center gap-1.5 rounded-xl border border-dashed border-lottie-teal/40 px-4 py-2 text-sm font-semibold text-lottie-teal disabled:opacity-40"
+                >
+                  <PlusIcon className="h-4 w-4" /> Tambah opsi
+                </button>
               </div>
             ) : (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-[#4B5563]">
-                    Pernyataan Benar/Salah
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => addStatement(question.id)}
-                    disabled={isCompleted || isLocked}
-                    className="text-sm font-semibold text-lottie-teal disabled:opacity-40"
-                  >
-                    + Tambah pernyataan
-                  </button>
-                </div>
+              <div
+                className="space-y-3"
+                data-error-field={`questions[${questionIndex}].statements`}
+              >
+                <p className="text-sm font-semibold text-[#4B5563]">
+                  Pernyataan Benar/Salah
+                </p>
                 <div className="overflow-x-auto rounded-2xl border border-[#E5E7EB]">
                   <table className="w-full min-w-[640px] text-sm">
                     <thead className="bg-[#F8FAFC] text-left text-xs uppercase tracking-wide text-[#64748B]">
@@ -969,92 +1450,160 @@ export default function TeacherCreateTKAContent({
                       </tr>
                     </thead>
                     <tbody>
-                      {question.statements.map((statement, statementIndex) => (
-                        <tr
-                          key={`${question.id}-statement-${statementIndex}`}
-                          className="border-t border-[#E5E7EB] align-top"
-                        >
-                          <td className="min-w-[360px] p-3">
-                            <MathEditor
-                              key={`${question.id}-statement-${statementIndex}-editor`}
-                              value={statement.statementText}
-                              onChange={(value) =>
-                                updateStatement(question.id, statementIndex, {
-                                  statementText: value,
-                                })
-                              }
-                              placeholder={`Pernyataan ${statementIndex + 1}`}
-                              disabled={isCompleted || isLocked}
-                              isUploadingImage={isUploadingImage}
-                              onImageUpload={handleImageUpload}
-                              onImageDelete={handleImageDelete}
-                            />
-                          </td>
-                          {[true, false].map((value) => (
+                      {question.statements.map((statement, statementIndex) => {
+                        const statementError = showActiveQuestionErrors
+                          ? activeFieldErrors.statements[statementIndex]
+                          : undefined;
+                        return (
+                          <tr
+                            key={`${question.id}-statement-${statementIndex}`}
+                            className="border-t border-[#E5E7EB] align-top"
+                          >
                             <td
-                              key={String(value)}
-                              className="px-3 py-3 text-center"
+                              className="min-w-[360px] p-3"
+                              data-error-field={`questions[${questionIndex}].statements[${statementIndex}].statementText`}
                             >
-                              <input
-                                type="radio"
-                                name={`statement-${question.id}-${statementIndex}`}
-                                checked={statement.isTrue === value}
-                                onChange={() =>
-                                  updateStatement(question.id, statementIndex, {
-                                    isTrue: value,
-                                  })
+                              <MathEditor
+                                key={`${question.id}-statement-${statementIndex}-editor`}
+                                value={statement.statementText}
+                                onChange={(value) =>
+                                  updateStatement(
+                                    question.id,
+                                    statementIndex,
+                                    {
+                                      statementText: value,
+                                    },
+                                  )
                                 }
+                                placeholder={`Pernyataan ${statementIndex + 1}`}
                                 disabled={isCompleted || isLocked}
-                                className="h-4 w-4 accent-lottie-teal"
+                                isUploadingImage={isUploadingImage}
+                                onImageUpload={handleImageUpload}
+                                onImageDelete={handleImageDelete}
+                                className={cn(
+                                  statementError?.text &&
+                                    "ring-2 ring-rose-300",
+                                )}
                               />
+                              {statementError?.text && (
+                                <p className="mt-1 text-xs font-medium text-rose-600">
+                                  {statementError.text}
+                                </p>
+                              )}
+                              {statementError?.answer && (
+                                <p className="mt-1 text-xs font-medium text-rose-600">
+                                  {statementError.answer}
+                                </p>
+                              )}
                             </td>
-                          ))}
-                          <td className="px-3 py-3">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                removeStatement(question.id, statementIndex)
-                              }
-                              disabled={
-                                isCompleted ||
-                                isLocked ||
-                                question.statements.length <= 1
-                              }
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-600 disabled:opacity-40"
-                              aria-label={`Hapus pernyataan ${statementIndex + 1}`}
-                            >
-                              <TrashIcon className="h-4 w-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                            {[true, false].map((value) => (
+                              <td
+                                key={String(value)}
+                                className="px-3 py-3 text-center"
+                                data-error-field={
+                                  value
+                                    ? `questions[${questionIndex}].statements[${statementIndex}].isTrue`
+                                    : undefined
+                                }
+                              >
+                                <input
+                                  type="radio"
+                                  name={`statement-${question.id}-${statementIndex}`}
+                                  checked={statement.isTrue === value}
+                                  onChange={() =>
+                                    updateStatement(
+                                      question.id,
+                                      statementIndex,
+                                      {
+                                        isTrue: value,
+                                      },
+                                    )
+                                  }
+                                  disabled={isCompleted || isLocked}
+                                  className={cn(
+                                    "h-4 w-4 accent-lottie-teal",
+                                    statementError?.answer &&
+                                      "ring-2 ring-rose-300",
+                                  )}
+                                />
+                              </td>
+                            ))}
+                            <td className="px-3 py-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  removeStatement(question.id, statementIndex)
+                                }
+                                disabled={
+                                  isCompleted ||
+                                  isLocked ||
+                                  question.statements.length <= 1
+                                }
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-600 disabled:opacity-40"
+                                aria-label={`Hapus pernyataan ${statementIndex + 1}`}
+                              >
+                                <TrashIcon className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => addStatement(question.id)}
+                  disabled={isCompleted || isLocked}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-lottie-teal/40 px-4 py-2 text-sm font-semibold text-lottie-teal disabled:opacity-40"
+                >
+                  <PlusIcon className="h-4 w-4" /> Tambah pernyataan
+                </button>
               </div>
             )}
 
-            <div className="rounded-xl bg-[#F8FAFC] p-3 text-sm text-[#64748B]">
-              Pratinjau:{" "}
-              <MathText
-                text={tiptapHtmlToLatexHtml(question.questionText) || "Soal"}
-              />
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] pt-4">
+              <button
+                type="button"
+                onClick={() => goToQuestion(questionIndex - 1)}
+                disabled={questionIndex === 0}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeftIcon className="h-4 w-4" /> Sebelumnya
+              </button>
+              <p
+                className="text-xs font-medium text-[#9CA3AF]"
+                aria-live="polite"
+              >
+                Soal {questionIndex + 1} dari {questions.length}
+              </p>
+              <button
+                type="button"
+                onClick={() => goToQuestion(questionIndex + 1)}
+                disabled={questionIndex === questions.length - 1}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Selanjutnya <ChevronLeftIcon className="h-4 w-4 rotate-180" />
+              </button>
             </div>
           </article>
-        ))}
+              );
+            })}
 
-        <button
-          type="button"
-          onClick={addQuestion}
-          disabled={isCompleted || isLocked}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-lottie-teal/40 px-4 py-4 text-sm font-semibold text-lottie-teal disabled:opacity-50"
-        >
-          <PlusIcon className="h-5 w-5" /> Tambah Soal
-        </button>
+            <button
+              type="button"
+              onClick={addQuestion}
+              disabled={isCompleted || isLocked}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-lottie-teal/40 px-6 py-3 text-sm font-semibold text-lottie-teal disabled:opacity-50"
+            >
+              <PlusIcon className="h-5 w-5" /> Tambah Soal
+            </button>
+          </div>
+        </div>
       </section>
 
       {!isCompleted && (
-        <div className="flex justify-end gap-3">
+        <div className="flex flex-wrap justify-end gap-3">
           <button
             type="button"
             onClick={() => router.push(listPath)}
@@ -1062,16 +1611,50 @@ export default function TeacherCreateTKAContent({
           >
             Batal
           </button>
+          {editId && (
+            <button
+              type="button"
+              onClick={handleSaveAndContinue}
+              disabled={isSaving || isSaveBlockedByLock}
+              className="rounded-2xl border border-lottie-teal/40 bg-white px-5 py-3 text-sm font-semibold text-lottie-teal disabled:opacity-60"
+            >
+              {isSaving ? "Menyimpan..." : "Simpan & Tetap Edit"}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || isSaveBlockedByLock}
             className="rounded-2xl bg-lottie-teal px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
           >
             {isSaving ? "Menyimpan..." : "Simpan TKA"}
           </button>
         </div>
       )}
+
+      <TkaLockConflictModal
+        isOpen={Boolean(editLock.conflict)}
+        conflict={editLock.conflict}
+        isAdmin={role === "admin"}
+        isWorking={editLock.isAcquiring}
+        onClose={() => router.push(listPath)}
+        onRetry={() => {
+          void editLock.retryAcquire();
+        }}
+        onTakeover={() => {
+          void editLock.takeoverMyLock();
+        }}
+        onForceUnlock={() => {
+          void editLock.adminForceUnlockAndAcquire().catch((error) => {
+            showToast.error(
+              error instanceof Error
+                ? error.message
+                : "Gagal membuka kunci edit TKA.",
+            );
+          });
+        }}
+        onReload={() => window.location.reload()}
+      />
     </section>
   );
 }

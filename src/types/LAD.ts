@@ -1,4 +1,5 @@
 import { GsPaginationMeta } from "./gs-course";
+import type { QuestionType } from "./flexibleOption";
 
 export interface ICourseSummaryResponse {
   courseId: string;
@@ -134,15 +135,46 @@ export type IDistributionRemedialResponse =
       data: IDistributionTest;
     };
 
+export interface IAnalyticsOptionItem {
+  id: string;
+  orderNumber: number;
+  option: string;
+  textAnswer?: string;
+  isCorrect: boolean;
+}
+
+export interface IAnalyticsStatementItem {
+  id: string;
+  orderNumber: number;
+  statementText: string;
+  isTrue: boolean;
+}
+
+export interface IAnalyticsStatementAnswerCell {
+  statementId: string;
+  orderNumber: number;
+  studentAnswer: boolean | null;
+  correctAnswer: boolean;
+  isCorrect: boolean;
+}
+
 export interface IDiagnosticAnswer {
   selectedOption: string | null;
   isCorrect: boolean;
+  selectedOptionIds?: string[];
+  selectedOptions?: string[];
+  statementAnswers?: IAnalyticsStatementAnswerCell[];
 }
 
 export interface IDiagnosticProgressRow {
   questionNumber: number;
   questionId: string;
-  answer: IDiagnosticAnswer;
+  questionType?: QuestionType;
+  textQuestion?: string;
+  options?: IAnalyticsOptionItem[];
+  statements?: IAnalyticsStatementItem[];
+  answerKeyDisplay?: string;
+  answer: IDiagnosticAnswer | null;
 }
 
 export interface IDiagnosticResultInfo {
@@ -166,6 +198,20 @@ export interface IRemedialAnswerCell {
   completedAt?: string;
   durationMs: number | null;
   emotionMode: string | null;
+  questionType?: QuestionType;
+  selectedOptionIds?: string[];
+  selectedOptions?: string[];
+  statementAnswers?: IAnalyticsStatementAnswerCell[];
+}
+
+export interface IRemedialVariantInfo {
+  variantId: string;
+  packageLabel: string;
+  questionType?: QuestionType;
+  textQuestion?: string;
+  options?: IAnalyticsOptionItem[];
+  statements?: IAnalyticsStatementItem[];
+  answerKeyDisplay?: string;
 }
 
 export interface IRemedialDiscussionCell {
@@ -192,6 +238,11 @@ export interface IRemedialProgressRow {
   questionId: string;
   packages: IRemedialProgressPackages;
   discussions: IRemedialProgressDiscussions;
+  variants?: {
+    a?: IRemedialVariantInfo;
+    b?: IRemedialVariantInfo;
+    c?: IRemedialVariantInfo;
+  };
 }
 
 export interface IRemedialProgressData {

@@ -3,26 +3,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GsApiError, queryKeys } from "@/libs/api";
 import {
-  gsDel,
   gsGet,
-  gsPatch,
   gsPost,
-  gsPut,
+  gsRequest,
   gsTkaRequest,
 } from "@/libs/api/gsAction";
 import { buildQuery } from "./helper";
 import type {
-  AssignTKATestInput,
+  AcquireTKAEditLockInput,
   CreateTKATestInput,
   DuplicateTKATestInput,
   ListStudentTKAsQuery,
   ListTKATestsQuery,
+  ReleaseTKAEditLockInput,
   SaveTKAAnswerInput,
   StartTKAAttemptInput,
   SubmitTKAAttemptInput,
   SubmitTKAEmotionBucketInput,
   TKAAnalyticsQuery,
   TKAAnalyticsResponse,
+  TKAEditLockAcquireResult,
   TKAQuestionInput,
   TKAStudentAttemptDetailResponse,
   TKAStudentListResult,
@@ -34,6 +34,12 @@ import type {
   TKATestSummary,
   UpdateTKATestInput,
 } from "@/types/tka";
+
+function buildTkaLockHeaders(
+  lockToken?: string,
+): Record<string, string> | undefined {
+  return lockToken ? { "X-TKA-Lock-Token": lockToken } : undefined;
+}
 
 export function useCreateTka() {
   const queryClient = useQueryClient();
@@ -69,7 +75,11 @@ export function useUpdateTka(testId: string) {
 
   return useMutation<TKATestDetailResult, Error, UpdateTKATestInput>({
     mutationFn: (input) =>
-      gsPatch<TKATestDetailResult>(`/tka/${testId}`, input),
+      gsRequest<TKATestDetailResult>(`/tka/${testId}`, {
+        method: "PATCH",
+        body: input,
+        headers: buildTkaLockHeaders(input.lockToken),
+      }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.gsTka.detail(testId), updated);
       queryClient.invalidateQueries({ queryKey: queryKeys.gsTka.lists() });
@@ -83,9 +93,21 @@ export function useUpdateTka(testId: string) {
 export function useDeleteTka() {
   const queryClient = useQueryClient();
 
-  return useMutation<void, Error, string>({
-    mutationFn: (testId) => gsDel<void>(`/tka/${testId}`),
-    onSuccess: (_data, testId) => {
+  return useMutation<
+    void,
+    Error,
+    string | { testId: string; lockToken?: string }
+  >({
+    mutationFn: (arg) => {
+      const testId = typeof arg === "string" ? arg : arg.testId;
+      const lockToken = typeof arg === "string" ? undefined : arg.lockToken;
+      return gsRequest<void>(`/tka/${testId}`, {
+        method: "DELETE",
+        headers: buildTkaLockHeaders(lockToken),
+      });
+    },
+    onSuccess: (_data, arg) => {
+      const testId = typeof arg === "string" ? arg : arg.testId;
       queryClient.removeQueries({
         queryKey: queryKeys.gsTka.detail(testId),
       });
@@ -97,9 +119,17 @@ export function useDeleteTka() {
 export function useAddTkaQuestion(testId: string) {
   const queryClient = useQueryClient();
 
-  return useMutation<TKATestDetailResult, Error, TKAQuestionInput>({
-    mutationFn: (input) =>
-      gsPost<TKATestDetailResult>(`/tka/${testId}/questions`, input),
+  return useMutation<
+    TKATestDetailResult,
+    Error,
+    { input: TKAQuestionInput; lockToken?: string }
+  >({
+    mutationFn: ({ input, lockToken }) =>
+      gsRequest<TKATestDetailResult>(`/tka/${testId}/questions`, {
+        method: "POST",
+        body: input,
+        headers: buildTkaLockHeaders(lockToken),
+      }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.gsTka.detail(testId), updated);
       queryClient.invalidateQueries({ queryKey: queryKeys.gsTka.lists() });
@@ -113,12 +143,16 @@ export function useUpdateTkaQuestion(testId: string) {
   return useMutation<
     TKATestDetailResult,
     Error,
-    { questionId: string; input: TKAQuestionInput }
+    { questionId: string; input: TKAQuestionInput; lockToken?: string }
   >({
-    mutationFn: ({ questionId, input }) =>
-      gsPut<TKATestDetailResult>(
+    mutationFn: ({ questionId, input, lockToken }) =>
+      gsRequest<TKATestDetailResult>(
         `/tka/${testId}/questions/${questionId}`,
-        input,
+        {
+          method: "PUT",
+          body: input,
+          headers: buildTkaLockHeaders(lockToken),
+        },
       ),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.gsTka.detail(testId), updated);
@@ -130,9 +164,22 @@ export function useUpdateTkaQuestion(testId: string) {
 export function useDeleteTkaQuestion(testId: string) {
   const queryClient = useQueryClient();
 
-  return useMutation<TKATestDetailResult, Error, string>({
-    mutationFn: (questionId) =>
-      gsDel<TKATestDetailResult>(`/tka/${testId}/questions/${questionId}`),
+  return useMutation<
+    TKATestDetailResult,
+    Error,
+    string | { questionId: string; lockToken?: string }
+  >({
+    mutationFn: (arg) => {
+      const questionId = typeof arg === "string" ? arg : arg.questionId;
+      const lockToken = typeof arg === "string" ? undefined : arg.lockToken;
+      return gsRequest<TKATestDetailResult>(
+        `/tka/${testId}/questions/${questionId}`,
+        {
+          method: "DELETE",
+          headers: buildTkaLockHeaders(lockToken),
+        },
+      );
+    },
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.gsTka.detail(testId), updated);
       queryClient.invalidateQueries({ queryKey: queryKeys.gsTka.lists() });
@@ -140,18 +187,48 @@ export function useDeleteTkaQuestion(testId: string) {
   });
 }
 
-export function useAssignTka(testId: string) {
+export function useAcquireTkaEditLock(testId: string) {
   const queryClient = useQueryClient();
 
-  return useMutation<TKATestDetailResult, Error, AssignTKATestInput>({
+  return useMutation<
+    TKAEditLockAcquireResult,
+    Error,
+    AcquireTKAEditLockInput | undefined
+  >({
     mutationFn: (input) =>
-      gsPost<TKATestDetailResult>(`/tka/${testId}/assign`, input),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.gsTka.detail(testId), updated);
+      gsRequest<TKAEditLockAcquireResult>(`/tka/${testId}/edit-lock`, {
+        method: "POST",
+        body: input ?? {},
+        headers: buildTkaLockHeaders(input?.lockToken),
+      }),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.gsTka.lists() });
+    },
+  });
+}
+
+export function useReleaseTkaEditLock(testId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, Error, ReleaseTKAEditLockInput | undefined>({
+    mutationFn: (input) => {
+      const params = new URLSearchParams();
+      if (input?.force) params.set("force", "true");
+      if (input?.lockToken) params.set("lockToken", input.lockToken);
+      const query = params.toString();
+      return gsRequest<void>(
+        `/tka/${testId}/edit-lock${query ? `?${query}` : ""}`,
+        {
+          method: "DELETE",
+          headers: buildTkaLockHeaders(input?.lockToken),
+        },
+      );
+    },
+    onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: queryKeys.gsTka.analyticsRoot(testId),
+        queryKey: queryKeys.gsTka.detail(testId),
       });
+      queryClient.invalidateQueries({ queryKey: queryKeys.gsTka.lists() });
     },
   });
 }

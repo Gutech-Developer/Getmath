@@ -2,19 +2,33 @@
  * GetSmart API — Diagnostic Test Types
  */
 
-import type { GsPaginationMeta, GsPaginationParams } from "./gs-course";
+import type {
+  GsPaginationMeta,
+  GsPaginationParams,
+} from "./gs-course";
+import type { QuestionType } from "./flexibleOption";
 
-export type { GsPaginationMeta, GsPaginationParams };
+export type { GsPaginationMeta, GsPaginationParams, QuestionType };
 
 // ─── Entities ─────────────────────────────────────────────────────────────────
 
 export interface GsTestOption {
   id: string;
   questionId?: string;
+  testQuestionId?: string;
+  orderNumber?: number;
   option: string;
   textAnswer: string | null;
-  imageAnswerUrl: string | null;
+  imageAnswerUrl?: string | null;
   isCorrect: boolean;
+}
+
+export interface GsTestQuestionStatement {
+  id: string;
+  testQuestionId?: string;
+  orderNumber?: number;
+  statementText: string;
+  isTrue: boolean;
 }
 
 export interface GsTestQuestionDiscussion {
@@ -27,21 +41,23 @@ export interface GsTestQuestion {
   id: string;
   diagnosticTestId?: string;
   questionNumber: number;
+  questionType?: QuestionType;
   textQuestion: string | null;
-  imageQuestionUrl: string | null;
-  pembahasan: string;
-  options: GsTestOption[];
+  imageQuestionUrl?: string | null;
+  pembahasan?: string;
+  options?: GsTestOption[];
+  statements?: GsTestQuestionStatement[];
   discussion?: GsTestQuestionDiscussion | null;
 }
 
 export interface GsDiagnosticTest {
   id: string;
   teacherId: string;
+  teacherName?: string;
   testName: string;
   description: string | null;
   durationMinutes: number;
   passingScore: number;
-  /** Optional: precomputed total question count returned by some list endpoints */
   totalQuestions?: number;
   questions?: GsTestQuestion[];
   createdAt: string;
@@ -55,13 +71,20 @@ export interface GsPaginatedDiagnosticTests {
   pagination: GsPaginationMeta;
 }
 
-// ─── Input: Create ────────────────────────────────────────────────────────────
+// ─── Input: Create / Update ───────────────────────────────────────────────────
 
 export interface GsCreateTestOptionInput {
-  option: string;
-  textAnswer?: string;
+  id?: string;
+  option?: string;
+  textAnswer: string;
   imageAnswerUrl?: string;
   isCorrect: boolean;
+}
+
+export interface GsCreateTestStatementInput {
+  id?: string;
+  statementText: string;
+  isTrue: boolean;
 }
 
 export interface GsCreateTestQuestionDiscussionInput {
@@ -69,11 +92,14 @@ export interface GsCreateTestQuestionDiscussionInput {
 }
 
 export interface GsCreateTestQuestionInput {
+  id?: string;
   questionNumber: number;
+  questionType?: QuestionType;
   textQuestion?: string;
   imageQuestionUrl?: string;
-  pembahasan: string;
-  options: GsCreateTestOptionInput[];
+  pembahasan?: string;
+  options?: GsCreateTestOptionInput[];
+  statements?: GsCreateTestStatementInput[];
   discussion?: GsCreateTestQuestionDiscussionInput;
 }
 
@@ -86,29 +112,15 @@ export interface GsCreateDiagnosticTestInput {
   teacherId?: string;
 }
 
-// ─── Input: Update (upsert — id opsional) ────────────────────────────────────
-
-export interface GsUpsertTestOptionInput {
+export interface GsUpsertTestOptionInput extends GsCreateTestOptionInput {
   id?: string;
-  option: string;
-  textAnswer?: string;
-  imageAnswerUrl?: string;
-  isCorrect: boolean;
 }
 
-export interface GsUpsertTestQuestionDiscussionInput {
-  textDiscussion?: string;
-}
-
-export interface GsUpsertTestQuestionInput {
+export interface GsUpsertTestQuestionInput extends GsCreateTestQuestionInput {
   id?: string;
-  questionNumber: number;
-  textQuestion?: string;
-  imageQuestionUrl?: string;
-  pembahasan: string;
-  options: GsUpsertTestOptionInput[];
-  discussion?: GsUpsertTestQuestionDiscussionInput | null;
 }
+
+export type GsUpsertTestStatementInput = GsCreateTestStatementInput;
 
 export interface GsUpdateDiagnosticTestInput {
   testName?: string;
