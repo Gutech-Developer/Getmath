@@ -7,6 +7,7 @@ import NotebookIcon from "@/components/atoms/icons/NotebookIcon";
 import TrashIcon from "@/components/atoms/icons/TrashIcon";
 import VideoIcon from "@/components/atoms/icons/VideoIcon";
 import MathText from "@/components/atoms/MathText";
+import { FLEXIBLE_QUESTION_TYPE_LABEL } from "@/constant/flexibleOption";
 import { cn, resolveAssetUrl } from "@/libs/utils";
 import type {
   GsDiagnosticTest,
@@ -186,6 +187,11 @@ export function DiagnosticPreviewBody({ test }: { test: GsDiagnosticTest }) {
                     {questionIndex + 1}
                   </span>
                   <div className="flex-1 max-w-md space-y-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                        {FLEXIBLE_QUESTION_TYPE_LABEL[question.questionType ?? "MULTIPLE_CHOICE"]}
+                      </span>
+                    </div>
                     <p className="whitespace-pre-wrap text-sm text-[#111827]">
                       <MathText
                         text={
@@ -205,8 +211,30 @@ export function DiagnosticPreviewBody({ test }: { test: GsDiagnosticTest }) {
                   </div>
                 </div>
 
+                {question.questionType === "COMPLEX_TRUE_FALSE" ? (
+                  <div className="space-y-2 border-t border-[#F3F4F6] px-4 py-3">
+                    {(question.statements ?? []).map((statement) => (
+                      <div
+                        key={statement.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-sm text-[#374151]"
+                      >
+                        <MathText text={statement.statementText} />
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                            statement.isTrue
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-rose-50 text-rose-700",
+                          )}
+                        >
+                          {statement.isTrue ? "Benar" : "Salah"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 gap-2 border-t border-[#F3F4F6] px-4 py-3 sm:grid-cols-2">
-                  {question.options.map((option) => (
+                  {(question.options ?? []).map((option) => (
                     <div
                       key={option.id}
                       className={cn(
@@ -232,6 +260,7 @@ export function DiagnosticPreviewBody({ test }: { test: GsDiagnosticTest }) {
                     </div>
                   ))}
                 </div>
+                )}
 
                 {question.pembahasan && (
                   <div className="space-y-2 border-t border-[#F3F4F6] bg-[#FFFBEB] px-4 py-3">
@@ -334,7 +363,37 @@ export function RemedialPreviewBody({ test }: { test: any }) {
                         )}
                       </div>
 
-                      {/* Options */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex rounded-md bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                          {FLEXIBLE_QUESTION_TYPE_LABEL[
+                            (variant.questionType ??
+                              "MULTIPLE_CHOICE") as keyof typeof FLEXIBLE_QUESTION_TYPE_LABEL
+                          ]}
+                        </span>
+                      </div>
+
+                      {variant.questionType === "COMPLEX_TRUE_FALSE" ? (
+                        <div className="space-y-2 pt-2">
+                          {(variant.statements ?? []).map((statement: any) => (
+                            <div
+                              key={statement.id}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-sm"
+                            >
+                              <MathText text={statement.statementText} />
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                                  statement.isTrue
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-rose-50 text-rose-700",
+                                )}
+                              >
+                                {statement.isTrue ? "Benar" : "Salah"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
                       <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
                         {(variant.options ?? []).map((option: any) => (
                           <div
@@ -362,6 +421,7 @@ export function RemedialPreviewBody({ test }: { test: any }) {
                           </div>
                         ))}
                       </div>
+                      )}
 
                       {/* Discussion */}
                       {(variant.discussionText || variant.discussionVideoUrl) && (

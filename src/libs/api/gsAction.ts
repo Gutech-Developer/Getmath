@@ -38,7 +38,12 @@ import type { GsFetchResult } from "./getsmart.types";
 /** Unwrap GsFetchResult — throw Error client-side jika gagal */
 function unwrap<T>(result: GsFetchResult<T>): T {
   if (!result.ok) {
-    throw new GsApiError(result.message, result.status, result.errors);
+    throw new GsApiError(
+      result.message,
+      result.status,
+      result.errors,
+      result.data,
+    );
   }
   return result.data;
 }

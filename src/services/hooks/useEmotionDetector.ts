@@ -47,6 +47,9 @@ export function useEmotionDetector(
   const streamRef = useRef<MediaStream | null>(null);
   // Guard: prevent concurrent start() calls (React StrictMode, fast re-render)
   const startingRef = useRef(false);
+  // Monotonic token so a stop()/unmount during getUserMedia cannot leave a
+  // newly acquired stream running after the call resolves.
+  const startRequestRef = useRef(0);
 
   const [currentEmotion, setCurrentEmotion] = useState<EmotionSample | null>(
     null,
@@ -66,6 +69,7 @@ export function useEmotionDetector(
   >({});
 
   const stop = useCallback(() => {
+    startRequestRef.current += 1;
     startingRef.current = false; // abort any pending start() continuation
     samplerRef.current?.stop();
     samplerRef.current = null;
@@ -78,12 +82,18 @@ export function useEmotionDetector(
 
   const start = useCallback(async () => {
     if (!enabled || !videoRef.current || startingRef.current) return;
+    const requestId = ++startRequestRef.current;
     startingRef.current = true;
+    setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: 320, height: 240, facingMode: "user" },
         audio: false,
       });
+      if (requestId !== startRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       videoRef.current.srcObject = stream;
       await videoRef.current.play();
@@ -116,8 +126,17 @@ export function useEmotionDetector(
         onError: (err) => setError(err.message),
       });
       await sampler.start();
-      // If stop() was called while model was loading, abort — don't set ready.
-      if (!startingRef.current) return;
+      // If stop() was called while model was loading, abort and release the
+      // stream/sampler so the camera does not stay alive on the result page.
+      if (requestId !== startRequestRef.current) {
+        sampler.stop();
+        stream.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        if (videoRef.current?.srcObject === stream) {
+          videoRef.current.srcObject = null;
+        }
+        return;
+      }
       samplerRef.current = sampler;
       aggregatorRef.current.reset();
       lastSampleAtRef.current = Date.now(); // reset watchdog baseline when ready
@@ -127,15 +146,21 @@ export function useEmotionDetector(
 
       // Listen ke stream cabut tiba-tiba
       stream.getVideoTracks().forEach((t) => {
-        t.onended = () => setError("Kamera berhenti / dicabut");
+        t.onended = () => {
+          setReady(false);
+          setError("Kamera berhenti / dicabut");
+        };
       });
     } catch (err) {
+      if (requestId !== startRequestRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
       showToast.error(`Kamera diperlukan: ${msg}`);
       throw err;
     } finally {
-      startingRef.current = false;
+      if (requestId === startRequestRef.current) {
+        startingRef.current = false;
+      }
     }
   }, [enabled, intervalMs]);
 

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useGsRemedialTestById } from "@/services";
 import { cn, resolveAssetUrl } from "@/libs/utils";
 import MathText from "@/components/atoms/MathText";
+import { FLEXIBLE_QUESTION_TYPE_LABEL } from "@/constant/flexibleOption";
 import type { GsRemedialTest, GsRemedialVariant } from "@/types/gs-remedial";
 
 function getYouTubeEmbedUrl(url: string): string | null {
@@ -121,43 +122,75 @@ export function RemedialPreviewBody({ test }: { test: GsRemedialTest }) {
                         )}
                       </div>
 
-                      {/* Options */}
-                      <ul className="space-y-2">
-                        {variant.options?.map((opt) => (
-                          <li
-                            key={opt.id || opt.option}
-                            className={cn(
-                              "flex items-center gap-3 rounded-xl border p-3 text-sm",
-                              opt.isCorrect
-                                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]"
-                                : "border-[#E5E7EB] bg-white text-[#4B5563]",
-                            )}
-                          >
-                            <span
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+                          {
+                            FLEXIBLE_QUESTION_TYPE_LABEL[
+                              variant.questionType ?? "MULTIPLE_CHOICE"
+                            ]
+                          }
+                        </span>
+                      </div>
+
+                      {variant.questionType === "COMPLEX_TRUE_FALSE" ? (
+                        <ul className="space-y-2">
+                          {(variant.statements ?? []).map((statement) => (
+                            <li
+                              key={statement.id}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white p-3 text-sm"
+                            >
+                              <MathText text={statement.statementText} />
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                                  statement.isTrue
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-rose-50 text-rose-700",
+                                )}
+                              >
+                                {statement.isTrue ? "Benar" : "Salah"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <ul className="space-y-2">
+                          {(variant.options ?? []).map((opt) => (
+                            <li
+                              key={opt.id || opt.option}
                               className={cn(
-                                "flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-semibold",
+                                "flex items-center gap-3 rounded-xl border p-3 text-sm",
                                 opt.isCorrect
-                                  ? "bg-[#34D399] text-white"
-                                  : "bg-[#F3F4F6] text-[#374151]",
+                                  ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]"
+                                  : "border-[#E5E7EB] bg-white text-[#4B5563]",
                               )}
                             >
-                              {opt.option}
-                            </span>
-                            <div className="min-w-0 flex-1 space-y-3">
-                              <div className="prose prose-sm max-w-none">
-                                <MathText text={opt.textAnswer || ""} />
+                              <span
+                                className={cn(
+                                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-semibold",
+                                  opt.isCorrect
+                                    ? "bg-[#34D399] text-white"
+                                    : "bg-[#F3F4F6] text-[#374151]",
+                                )}
+                              >
+                                {opt.option}
+                              </span>
+                              <div className="min-w-0 flex-1 space-y-3">
+                                <div className="prose prose-sm max-w-none">
+                                  <MathText text={opt.textAnswer || ""} />
+                                </div>
+                                {opt.imageAnswerUrl && (
+                                  <img
+                                    src={resolveAssetUrl(opt.imageAnswerUrl)}
+                                    alt={`Gambar Opsi ${opt.option}`}
+                                    className="max-h-40 w-auto object-contain rounded-lg"
+                                  />
+                                )}
                               </div>
-                              {opt.imageAnswerUrl && (
-                                <img
-                                  src={resolveAssetUrl(opt.imageAnswerUrl)}
-                                  alt={`Gambar Opsi ${opt.option}`}
-                                  className="max-h-40 w-auto object-contain rounded-lg"
-                                />
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
 
                       {/* Pembahasan */}
                       {hasDiscussion && (discussionText || embed) && (

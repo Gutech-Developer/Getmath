@@ -4,6 +4,7 @@ import type {
   EmotionLabel,
 } from "@/libs/emotion/types";
 import type { GsPaginationMeta } from "./gs-course";
+import type { QuestionType } from "./flexibleOption";
 
 export type {
   EmotionDistribution,
@@ -13,10 +14,7 @@ export type {
 
 export type TKAStatus = "DRAFT" | "AVAILABLE" | "COMPLETED";
 
-export type TKAQuestionType =
-  | "MULTIPLE_CHOICE"
-  | "MCMA"
-  | "COMPLEX_TRUE_FALSE";
+export type TKAQuestionType = QuestionType;
 
 export type TKAAttemptStatus = "IN_PROGRESS" | "COMPLETED";
 
@@ -56,6 +54,33 @@ export interface TKAQuestion {
   statements?: TKAQuestionStatement[];
 }
 
+export interface TKAEditLockSummary {
+  lockedByUserId: string;
+  lockedByName: string;
+  lockedAt: string;
+  expiresAt: string;
+  remainingSeconds: number;
+  isMine: boolean;
+}
+
+export interface TKAEditLockAcquireResult extends TKAEditLockSummary {
+  lockToken: string;
+  editVersion: number;
+  leaseTtlSeconds: number;
+  heartbeatSeconds: number;
+  idleTimeoutSeconds: number;
+}
+
+export interface AcquireTKAEditLockInput {
+  lockToken?: string;
+  forceTakeover?: boolean;
+}
+
+export interface ReleaseTKAEditLockInput {
+  lockToken?: string;
+  force?: boolean;
+}
+
 export interface TKATestSummary {
   id: string;
   schoolId: string;
@@ -72,6 +97,8 @@ export interface TKATestSummary {
   endAt?: string;
   totalQuestions: number;
   pointsPerQuestion: number;
+  editVersion: number;
+  editLock?: TKAEditLockSummary;
   createdAt: string;
   updatedAt: string;
 }
@@ -116,7 +143,6 @@ export interface TKAQuestionInput {
 
 export interface CreateTKATestInput {
   schoolId?: string;
-  teacherId?: string;
   title: string;
   description?: string;
   schoolYear?: string;
@@ -138,6 +164,9 @@ export interface UpdateTKATestInput {
   startAt?: string;
   endAt?: string;
   questions?: TKAQuestionInput[];
+  lockToken?: string;
+  expectedVersion?: number;
+  keepLock?: boolean;
 }
 
 export interface ListTKATestsQuery {
@@ -146,17 +175,10 @@ export interface ListTKATestsQuery {
   search?: string;
   status?: TKAStatus;
   schoolId?: string;
-  teacherId?: string;
-}
-
-export interface AssignTKATestInput {
-  schoolId?: string;
-  teacherId?: string | null;
 }
 
 export interface DuplicateTKATarget {
   schoolId: string;
-  teacherId?: string;
 }
 
 export interface DuplicateTKATestInput {

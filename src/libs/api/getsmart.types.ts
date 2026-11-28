@@ -45,6 +45,7 @@ export type GsFetchResult<T> =
       message: string;
       status: number;
       errors?: GsApiErrors;
+      data?: unknown;
     };
 
 export interface GsTokenPairInternal {
@@ -58,6 +59,7 @@ export class GsApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly errors?: GsApiErrors,
+    public readonly data?: unknown,
   ) {
     super(message);
     this.name = "GsApiError";

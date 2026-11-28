@@ -5,7 +5,12 @@ import type { TKAQuestionInput } from "@/types/tka";
 import {
   computeServerOffsetMs,
   getScoreBucketLabel,
+  getTkaQuestionDraftStatus,
+  getTkaQuestionFieldErrors,
+  getTkaRichTextPlain,
+  hasTkaQuestionFieldErrors,
   isMobileOrTabletUserAgent,
+  isTkaDeviceBlockedMessage,
   shouldSendEmotionBucket,
   validateTkaPublishGate,
   validateTkaQuestionDraft,
@@ -91,6 +96,12 @@ describe("TKA logic helpers", () => {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126",
       ),
     ).toBe(false);
+    expect(
+      isTkaDeviceBlockedMessage(
+        "TKA tidak tersedia di ponsel dan tablet. Gunakan laptop atau desktop.",
+      ),
+    ).toBe(true);
+    expect(isTkaDeviceBlockedMessage("Kode tidak valid untuk tes")).toBe(false);
   });
 
   it("skips empty emotion buckets", () => {
@@ -129,6 +140,124 @@ describe("TKA logic helpers", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("treats blank editor HTML as empty text", () => {
+    expect(getTkaRichTextPlain("<p></p>")).toBe("");
+    expect(getTkaRichTextPlain("<p><br></p>")).toBe("");
+    expect(getTkaRichTextPlain("<p>Soal</p>")).toBe("Soal");
+    expect(
+      getTkaRichTextPlain(
+        '<span data-type="inline-math" data-latex="x^2"></span>',
+      ),
+    ).toBe("x^2");
+    expect(getTkaRichTextPlain('<p><img src="/api/uploads/a.png"></p>')).toBe(
+      "[gambar]",
+    );
+  });
+
+  it("reports the draft status used by question navigation", () => {
+    expect(getTkaQuestionDraftStatus(question())).toBe("complete");
+    expect(
+      getTkaQuestionDraftStatus(
+        question({
+          questionText: "<p></p>",
+          options: [
+            { optionText: "<p></p>", isCorrect: false },
+            { optionText: "<p></p>", isCorrect: false },
+          ],
+        }),
+      ),
+    ).toBe("empty");
+    expect(
+      getTkaQuestionDraftStatus(
+        question({
+          options: [
+            { optionText: "A", isCorrect: true },
+            { optionText: "<p></p>", isCorrect: false },
+          ],
+        }),
+      ),
+    ).toBe("incomplete");
+    expect(getTkaQuestionDraftStatus(question({ questionText: "<p></p>" }))).toBe(
+      "incomplete",
+    );
+    expect(
+      getTkaQuestionDraftStatus(
+        question({
+          questionText:
+            '<span data-type="inline-math" data-latex="x^2"></span>',
+        }),
+      ),
+    ).toBe("complete");
+    expect(
+      getTkaQuestionDraftStatus(
+        question({ questionText: '<p><img src="/api/uploads/a.png"></p>' }),
+      ),
+    ).toBe("complete");
+    expect(
+      getTkaQuestionDraftStatus({
+        questionType: "COMPLEX_TRUE_FALSE",
+        questionText: "Soal",
+        statements: [{ statementText: "Pernyataan", isTrue: null }],
+      }),
+    ).toBe("incomplete");
+  });
+
+  it("returns specific field errors for every broken question part", () => {
+    const blankText = getTkaQuestionFieldErrors(
+      question({ questionText: "<p></p>" }),
+    );
+    expect(blankText.questionText).toBe("Konten soal wajib diisi.");
+
+    const noCorrectAnswer = getTkaQuestionFieldErrors(
+      question({
+        options: [
+          { optionText: "A", isCorrect: false },
+          { optionText: "B", isCorrect: false },
+        ],
+      }),
+    );
+    expect(noCorrectAnswer.correctAnswer).toBe(
+      "Silakan pilih jawaban yang benar.",
+    );
+
+    const emptyOption = getTkaQuestionFieldErrors(
+      question({
+        options: [
+          { optionText: "A", isCorrect: true },
+          { optionText: "<p></p>", isCorrect: false },
+        ],
+      }),
+    );
+    expect(emptyOption.options[1]).toBe("Opsi jawaban tidak boleh kosong.");
+
+    const twoAnswers = getTkaQuestionFieldErrors(
+      question({
+        options: [
+          { optionText: "A", isCorrect: true },
+          { optionText: "B", isCorrect: true },
+        ],
+      }),
+    );
+    expect(twoAnswers.correctAnswer).toContain("tepat 1");
+
+    const missingStatementAnswer = getTkaQuestionFieldErrors({
+      questionType: "COMPLEX_TRUE_FALSE",
+      questionText: "Soal",
+      statements: [{ statementText: "Pernyataan", isTrue: null }],
+    });
+    expect(missingStatementAnswer.statements[0]?.answer).toBe(
+      "Pilih Benar atau Salah.",
+    );
+
+    expect(hasTkaQuestionFieldErrors(noCorrectAnswer)).toBe(true);
+    expect(
+      hasTkaQuestionFieldErrors(getTkaQuestionFieldErrors(question())),
+    ).toBe(false);
+    expect(validateTkaQuestionDraft(question({ questionText: "<p></p>" }))).toBe(
+      "Konten soal wajib diisi.",
+    );
   });
 
   it("validates the three question types", () => {

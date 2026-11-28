@@ -323,6 +323,10 @@ export function resolveDashboardSidebarRouteKey(
     return "dashboard";
   }
 
+  if (normalizedPathname.startsWith("/student/tka")) {
+    return "tka";
+  }
+
   if (normalizedPathname.includes("/dashboard/tka")) {
     return "tka";
   }

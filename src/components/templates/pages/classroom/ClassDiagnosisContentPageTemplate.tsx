@@ -14,6 +14,8 @@ import {
   DIAGNOSTIC_DURATION_SECONDS,
   DIAGNOSTIC_RULES,
 } from "@/constant/classDiagnosis";
+import { FLEXIBLE_QUESTION_TYPE_LABEL } from "@/constant/flexibleOption";
+import { TKA_EMOTION_LABEL } from "@/constant/tka";
 import { cn, resolveAssetUrl } from "@/libs/utils";
 import { toEmbedUrl } from "@/libs/embed";
 import type {
@@ -39,10 +41,24 @@ import {
   useSubmitEmotionBucket,
 } from "@/services";
 import type {
+  ReviewBase,
   StartTestAttemptResult,
+  SubmitRemedialBulkAnswer,
   SubmitTestAttemptResult,
   RemedialVariant,
 } from "@/services/hooks/useGsProgress";
+import type {
+  FlexibleAnswerInput,
+  QuestionType,
+} from "@/types/flexibleOption";
+import {
+  buildFlexibleAnswer,
+  getFlexibleQuestionType,
+  getSelectedOptionIds,
+  hasFlexibleAnswer,
+  isFlexibleQuestionAnswered,
+  labelForOption,
+} from "@/utils/flexibleOption";
 import { useEmotionDetector } from "@/services/hooks/useEmotionDetector";
 import { toEmotionInput } from "@/libs/emotion/normalize";
 import { pickFeedback } from "@/libs/emotion/feedback";
@@ -230,7 +246,12 @@ export default function ClassDiagnosisContentPageTemplate({
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [selectedOptionAnswers, setSelectedOptionAnswers] = useState<
+    Record<string, string[]>
+  >({});
+  const [diagnosticStatementAnswers, setDiagnosticStatementAnswers] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
   const [openedDiscussionIds, setOpenedDiscussionIds] = useState<string[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState(
     DIAGNOSTIC_DURATION_SECONDS,
@@ -315,9 +336,12 @@ export default function ClassDiagnosisContentPageTemplate({
     passingScore: number;
     totalQuestions: number;
   } | null>(null);
-  const [selectedRemedialOptionId, setSelectedRemedialOptionId] = useState<
-    string | null
-  >(null);
+  const [selectedRemedialOptionIds, setSelectedRemedialOptionIds] = useState<
+    string[]
+  >([]);
+  const [remedialStatementAnswers, setRemedialStatementAnswers] = useState<
+    Record<string, boolean>
+  >({});
   const [discussionShow, setDiscussionShow] = useState<boolean>(false);
   const [discussionData, setDiscussionData] = useState<{
     text: string;
@@ -330,7 +354,7 @@ export default function ClassDiagnosisContentPageTemplate({
   const [nextVariantData, setNextVariantData] =
     useState<RemedialVariant | null>(null);
   const [remedialSubmittedAnswers, setRemedialSubmittedAnswers] = useState<
-    Array<{ variantId: string; selectedOptionId: string | null }>
+    SubmitRemedialBulkAnswer[]
   >([]);
   const [remedialAnswers, setRemedialAnswers] = useState<
     Array<{ questionNumber: number; packageLabel: string; isCorrect: boolean }>
@@ -419,21 +443,39 @@ export default function ClassDiagnosisContentPageTemplate({
       source.map((q) => q.id),
     );
 
-    return source.map((q) => ({
-      id: q.id,
-      prompt: q.textQuestion ?? "",
-      imageQuestionUrl: q.imageQuestionUrl ?? null,
-      topic: "Umum",
-      typeLabel: "Pilihan Ganda",
-      options: q.options.map((opt) => ({
-        id: opt.id,
-        label: opt.option,
-        text: opt.textAnswer ?? "",
-        imageAnswerUrl: opt.imageAnswerUrl ?? null,
-      })),
-      discussion: "",
-      videoUrl: "",
-    }));
+    return source.map((q) => {
+      const questionType = getFlexibleQuestionType(q);
+      return {
+        id: q.id,
+        prompt: q.textQuestion ?? "",
+        imageQuestionUrl: q.imageQuestionUrl ?? null,
+        topic: "Umum",
+        questionType,
+        typeLabel: FLEXIBLE_QUESTION_TYPE_LABEL[questionType],
+        options: [...(q.options ?? [])]
+          .sort(
+            (left, right) =>
+              (left.orderNumber ?? 0) - (right.orderNumber ?? 0),
+          )
+          .map((opt, index) => ({
+            id: opt.id,
+            label: opt.option || labelForOption(index),
+            text: opt.textAnswer ?? "",
+            imageAnswerUrl: opt.imageAnswerUrl ?? null,
+          })),
+        statements: [...(q.statements ?? [])]
+          .sort(
+            (left, right) =>
+              (left.orderNumber ?? 0) - (right.orderNumber ?? 0),
+          )
+          .map((statement) => ({
+            id: statement.id,
+            text: statement.statementText,
+          })),
+        discussion: "",
+        videoUrl: "",
+      };
+    });
   }, [attemptQuestions]);
 
   const startTestMutation = useStartTestAttempt(contentId);
@@ -496,7 +538,12 @@ export default function ClassDiagnosisContentPageTemplate({
 
   const activeQuestion = diagnosticQuestions[activeQuestionIndex] ?? null;
   const allRulesConfirmed = true;
-  const answeredCount = Object.keys(answers).length;
+  const answeredCount = diagnosticQuestions.filter((question) =>
+    isFlexibleQuestionAnswered(question, {
+      selectedOptions: selectedOptionAnswers,
+      statementAnswers: diagnosticStatementAnswers,
+    }),
+  ).length;
   // Scoring comes from the server (submitResult); use 0 as fallback before submit
   const correctCount = submitResult?.correctAnswers ?? 0;
   const scorePercent = submitResult?.score ?? 0;
@@ -528,6 +575,10 @@ export default function ClassDiagnosisContentPageTemplate({
     () => formatDiagnosticTime(remainingSeconds),
     [remainingSeconds],
   );
+  const currentEmotionLabel = emotion.currentEmotion?.label
+    ? (TKA_EMOTION_LABEL[emotion.currentEmotion.label] ??
+      emotion.currentEmotion.label)
+    : null;
 
   useEffect(() => {
     console.log("[DiagnosticTest] attemptsData:", attemptsData);
@@ -645,7 +696,10 @@ export default function ClassDiagnosisContentPageTemplate({
     console.log("[DiagnosticTest] currentAttemptId:", currentAttemptId);
     console.log("[DiagnosticTest] activeAttempt:", activeAttempt);
     console.log("[DiagnosticTest] resolved attemptId:", attemptId);
-    console.log("[DiagnosticTest] answers state:", answers);
+    console.log("[DiagnosticTest] answers state:", {
+      selectedOptionAnswers,
+      diagnosticStatementAnswers,
+    });
     console.log("[DiagnosticTest] attemptQuestions:", attemptQuestions);
     console.log(
       "[DiagnosticTest] diagnosticQuestions ids:",
@@ -653,12 +707,15 @@ export default function ClassDiagnosisContentPageTemplate({
     );
 
     if (attemptId) {
-      const formattedAnswers = Object.entries(answers).map(
-        ([testQuestionId, selectedOptionId]) => ({
-          testQuestionId,
-          selectedOptionId,
-        }),
-      );
+      const formattedAnswers = diagnosticQuestions
+        .map((question) => ({
+          testQuestionId: question.id,
+          ...buildFlexibleAnswer(question, {
+            selectedOptions: selectedOptionAnswers,
+            statementAnswers: diagnosticStatementAnswers,
+          }),
+        }))
+        .filter(hasFlexibleAnswer);
 
       console.log(
         "[DiagnosticTest] formattedAnswers to submit:",
@@ -707,25 +764,24 @@ export default function ClassDiagnosisContentPageTemplate({
       remedialSubmittedAnswers.map((answer) => [answer.variantId, answer]),
     );
 
-    if (
-      currentVariant &&
-      selectedRemedialOptionId &&
-      !submittedAnswersByVariant.has(currentVariant.variantId)
-    ) {
-      submittedAnswersByVariant.set(currentVariant.variantId, {
-        variantId: currentVariant.variantId,
-        selectedOptionId: selectedRemedialOptionId,
+    if (currentVariant && !submittedAnswersByVariant.has(currentVariant.variantId)) {
+      const currentAnswer = buildFlexibleAnswer(currentVariant, {
+        selectedOptions: {
+          [currentVariant.variantId]: selectedRemedialOptionIds,
+        },
+        statementAnswers: {
+          [currentVariant.variantId]: remedialStatementAnswers,
+        },
       });
+      if (hasFlexibleAnswer(currentAnswer)) {
+        submittedAnswersByVariant.set(currentVariant.variantId, {
+          variantId: currentVariant.variantId,
+          ...currentAnswer,
+        });
+      }
     }
 
-    const answers = Array.from(submittedAnswersByVariant.values()).map(
-      (answer) => ({
-        variantId: answer.variantId,
-        ...(answer.selectedOptionId
-          ? { selectedOptionId: answer.selectedOptionId }
-          : {}),
-      }),
-    );
+    const answers = Array.from(submittedAnswersByVariant.values());
 
     submitRemedialBulkMutation.mutate(
       {
@@ -735,7 +791,8 @@ export default function ClassDiagnosisContentPageTemplate({
       {
         onSuccess: (data) => {
           setDiscussionShow(false);
-          setSelectedRemedialOptionId(null);
+          setSelectedRemedialOptionIds([]);
+          setRemedialStatementAnswers({});
           setCurrentVariant(null);
           setNextVariantData(null);
           setRemedialSummary(data);
@@ -825,7 +882,8 @@ export default function ClassDiagnosisContentPageTemplate({
         if (data?.currentVariant) {
           setCurrentVariant(data.currentVariant ?? null);
         }
-        setSelectedRemedialOptionId(null);
+        setSelectedRemedialOptionIds([]);
+        setRemedialStatementAnswers({});
         setDiscussionShow(false);
         setDiscussionData(null);
         setDiscussionVideoWatched(false);
@@ -918,11 +976,52 @@ export default function ClassDiagnosisContentPageTemplate({
 
   const handleSelectRemedialOption = (optionId: string) => {
     if (discussionShow) return;
-    setSelectedRemedialOptionId(optionId);
+    const questionType = currentVariant
+      ? getFlexibleQuestionType(currentVariant)
+      : "MULTIPLE_CHOICE";
+    setSelectedRemedialOptionIds((current) =>
+      questionType === "MCMA"
+        ? current.includes(optionId)
+          ? current.filter((id) => id !== optionId)
+          : [...current, optionId]
+        : [optionId],
+    );
   };
 
+  const handleSelectRemedialStatement = (
+    statementId: string,
+    value: boolean,
+  ) => {
+    if (discussionShow) return;
+    setRemedialStatementAnswers((current) => ({
+      ...current,
+      [statementId]: value,
+    }));
+  };
+
+  const currentRemedialAnswer: FlexibleAnswerInput = currentVariant
+    ? buildFlexibleAnswer(currentVariant, {
+        selectedOptions: {
+          [currentVariant.variantId]: selectedRemedialOptionIds,
+        },
+        statementAnswers: {
+          [currentVariant.variantId]: remedialStatementAnswers,
+        },
+      })
+    : {};
+  const canSubmitRemedialAnswer = currentVariant
+    ? isFlexibleQuestionAnswered(currentVariant, {
+        selectedOptions: {
+          [currentVariant.variantId]: selectedRemedialOptionIds,
+        },
+        statementAnswers: {
+          [currentVariant.variantId]: remedialStatementAnswers,
+        },
+      })
+    : false;
+
   const handleCorrectRemedial = () => {
-    if (!remedialAttemptId || !currentVariant || !selectedRemedialOptionId)
+    if (!remedialAttemptId || !currentVariant || !canSubmitRemedialAnswer)
       return;
 
     if (!emotion.hasSample) {
@@ -956,7 +1055,7 @@ export default function ClassDiagnosisContentPageTemplate({
         remedialAttemptId,
         input: {
           variantId: currentVariant.variantId,
-          selectedOptionId: selectedRemedialOptionId,
+          ...currentRemedialAnswer,
           startedAt,
           completedAt,
           emotion: emotionInput,
@@ -976,7 +1075,7 @@ export default function ClassDiagnosisContentPageTemplate({
               ...nextAnswers,
               {
                 variantId: currentVariant.variantId,
-                selectedOptionId: selectedRemedialOptionId,
+                ...currentRemedialAnswer,
               },
             ];
           });
@@ -1027,7 +1126,8 @@ export default function ClassDiagnosisContentPageTemplate({
           } else {
             if (data.nextVariant) {
               setCurrentVariant(data.nextVariant ?? null);
-              setSelectedRemedialOptionId(null);
+              setSelectedRemedialOptionIds([]);
+              setRemedialStatementAnswers({});
               setDiscussionShow(false);
               setDiscussionData(null);
               setNextVariantData(null);
@@ -1081,7 +1181,8 @@ export default function ClassDiagnosisContentPageTemplate({
 
     if (nextVariantData) {
       setCurrentVariant(nextVariantData);
-      setSelectedRemedialOptionId(null);
+      setSelectedRemedialOptionIds([]);
+      setRemedialStatementAnswers({});
       setDiscussionShow(false);
       setDiscussionData(null);
       setNextVariantData(null);
@@ -1095,10 +1196,36 @@ export default function ClassDiagnosisContentPageTemplate({
     }
   };
 
-  const handleSelectAnswer = (questionId: string, optionId: string) => {
-    setAnswers((current) => ({
+  const handleSelectAnswer = (
+    question: { id: string; questionType?: QuestionType },
+    optionId: string,
+  ) => {
+    const questionType = getFlexibleQuestionType(question);
+    setSelectedOptionAnswers((current) => {
+      const selected = current[question.id] ?? [];
+      if (questionType === "MCMA") {
+        return {
+          ...current,
+          [question.id]: selected.includes(optionId)
+            ? selected.filter((id) => id !== optionId)
+            : [...selected, optionId],
+        };
+      }
+      return { ...current, [question.id]: [optionId] };
+    });
+  };
+
+  const handleSelectDiagnosticStatement = (
+    questionId: string,
+    statementId: string,
+    value: boolean,
+  ) => {
+    setDiagnosticStatementAnswers((current) => ({
       ...current,
-      [questionId]: optionId,
+      [questionId]: {
+        ...(current[questionId] ?? {}),
+        [statementId]: value,
+      },
     }));
   };
 
@@ -1107,7 +1234,12 @@ export default function ClassDiagnosisContentPageTemplate({
       return;
     }
 
-    if (!answers[activeQuestion.id]) {
+    if (
+      !isFlexibleQuestionAnswered(activeQuestion, {
+        selectedOptions: selectedOptionAnswers,
+        statementAnswers: diagnosticStatementAnswers,
+      })
+    ) {
       return;
     }
 
@@ -1522,6 +1654,204 @@ export default function ClassDiagnosisContentPageTemplate({
 
     const diagnosticReviewQuestions = diagnosticReviewData?.questions ?? [];
     const remedialReviewQuestions = remedialReviewData?.questions ?? [];
+    const diagnosticReviewAnsweredCount = diagnosticReviewQuestions.filter(
+      (question) =>
+        getSelectedOptionIds(question).length > 0 ||
+        (question.statementAnswers?.length ?? 0) > 0,
+    ).length;
+
+    const renderReviewBase = (question: ReviewBase) => {
+      const questionType = getFlexibleQuestionType(question);
+      const selectedIds = getSelectedOptionIds(question);
+      const keyIds = question.correctOptionIds?.length
+        ? question.correctOptionIds
+        : question.correctOptionId
+          ? [question.correctOptionId]
+          : [];
+      const selectedOptions = (question.options ?? []).filter((option) =>
+        selectedIds.includes(option.id),
+      );
+      const keyOptions = (question.options ?? []).filter((option) =>
+        keyIds.includes(option.id),
+      );
+
+      if (questionType === "COMPLEX_TRUE_FALSE") {
+        const statements = question.statements ?? [];
+        const statementsWithPicked = statements.map((statement, index) => {
+          const picked = question.statementAnswers?.find(
+            (answer) => answer.statementId === statement.id,
+          )?.answer;
+          return { statement, picked, index };
+        });
+        const pickedLabel =
+          statementsWithPicked
+            .map(
+              ({ picked, index }) =>
+                `P${index + 1}:${
+                  picked === true ? "B" : picked === false ? "S" : "-"
+                }`,
+            )
+            .join(", ") || "Kosong";
+        const keyLabel =
+          statementsWithPicked
+            .map(
+              ({ statement, index }) =>
+                `P${index + 1}:${statement.isTrue ? "B" : "S"}`,
+            )
+            .join(", ") || "-";
+
+        return (
+          <div className="space-y-3">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded-xl border border-lottie-mist bg-lottie-pearl/50 p-3">
+                <p className="text-[11px] text-lottie-zinc-500">
+                  Jawaban kamu
+                </p>
+                <p className="mt-1 text-sm font-semibold text-lottie-midnight">
+                  {pickedLabel}
+                </p>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-[11px] font-medium text-emerald-700">
+                  Kunci jawaban
+                </p>
+                <p className="mt-1 text-sm font-semibold text-emerald-800">
+                  {keyLabel}
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-lottie-mist">
+              <table className="w-full min-w-[520px] text-sm">
+                <thead className="bg-lottie-pearl/70 text-left text-xs uppercase tracking-wide text-lottie-zinc-500">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Pernyataan</th>
+                    <th className="px-3 py-2 text-center font-semibold">
+                      Jawaban
+                    </th>
+                    <th className="px-3 py-2 text-center font-semibold">
+                      Kunci
+                    </th>
+                    <th className="px-3 py-2 text-center font-semibold">
+                      Status
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statementsWithPicked.map(({ statement, picked, index }) => (
+                    <tr
+                      key={statement.id}
+                      className="border-t border-lottie-mist align-top"
+                    >
+                      <td className="px-3 py-2.5 text-lottie-zinc-600">
+                        <span className="mr-2 text-[11px] font-semibold text-lottie-zinc-400">
+                          P{index + 1}
+                        </span>
+                        <MathText text={statement.statementText} />
+                      </td>
+                      <td className="px-3 py-2.5 text-center text-xs font-semibold text-lottie-zinc-600">
+                        {picked === true ? "Benar" : picked === false ? "Salah" : "-"}
+                      </td>
+                      <td className="px-3 py-2.5 text-center text-xs font-semibold text-emerald-700">
+                        {statement.isTrue ? "Benar" : "Salah"}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                            picked === statement.isTrue
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-rose-50 text-rose-700",
+                          )}
+                        >
+                          {picked === statement.isTrue ? "Benar" : "Salah"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="space-y-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="rounded-xl border border-lottie-mist bg-lottie-pearl/50 p-3">
+              <p className="text-[11px] text-lottie-zinc-500">
+                Jawaban kamu
+              </p>
+              <p className="mt-1 text-sm font-semibold text-lottie-midnight">
+                {selectedOptions.length > 0
+                  ? selectedOptions
+                      .map((option) => option.option)
+                      .join(", ")
+                  : "Tidak menjawab"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <p className="text-[11px] font-medium text-emerald-700">
+                Kunci jawaban
+              </p>
+              <p className="mt-1 text-sm font-semibold text-emerald-800">
+                {keyOptions.length > 0
+                  ? keyOptions.map((option) => option.option).join(", ")
+                  : "-"}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {(question.options ?? []).map((option) => {
+              const isSelected = selectedIds.includes(option.id);
+              const isCorrect = keyIds.includes(option.id);
+
+              return (
+                <div
+                  key={option.id}
+                  className={cn(
+                    "rounded-xl border p-3 text-sm",
+                    isCorrect
+                      ? "border-emerald-200 bg-emerald-50"
+                      : isSelected
+                        ? "border-rose-200 bg-rose-50"
+                        : "border-lottie-mist bg-white",
+                  )}
+                >
+                  <p className="font-semibold text-lottie-midnight">
+                    {option.option}
+                  </p>
+                  <p className="mt-1 text-lottie-zinc-600">
+                    <MathText text={option.textAnswer ?? ""} />
+                  </p>
+                  {option.imageAnswerUrl ? (
+                    <div className="mt-2">
+                      {renderMediaPreview(
+                        option.imageAnswerUrl,
+                        `Opsi ${option.option}`,
+                      )}
+                    </div>
+                  ) : null}
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                    {isCorrect ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-700">
+                        Kunci
+                      </span>
+                    ) : null}
+                    {isSelected ? (
+                      <span className="rounded-full bg-blue-100 px-2 py-0.5 text-blue-700">
+                        Dipilih
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    };
 
     const renderDiagnosticReview = () => {
       if (!diagnosticReviewData) {
@@ -1532,127 +1862,47 @@ export default function ClassDiagnosisContentPageTemplate({
 
       return (
         <div className="space-y-3">
-          {diagnosticReviewQuestions.map((question, index) => {
-            const selectedOption = question.options.find(
-              (option) => option.id === question.selectedOptionId,
-            );
-            const correctOption = question.options.find(
-              (option) => option.id === question.correctOptionId,
-            );
-
-            return (
-              <article
-                key={question.id}
-                className="overflow-hidden rounded-2xl border border-lottie-mist bg-white shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-3 border-b border-lottie-mist bg-lottie-pearl/50 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-lottie-zinc-400">
-                      Soal {index + 1}
-                    </p>
-                    <p className="mt-1 text-sm font-medium text-lottie-midnight">
-                      <MathText text={question.textQuestion ?? ""} />
-                    </p>
-                    {question.imageQuestionUrl ? (
-                      <div className="mt-3 max-w-[420px]">
-                        {renderMediaPreview(
-                          question.imageQuestionUrl,
-                          `Gambar soal ${index + 1}`,
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold",
-                      question.isCorrect
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-rose-50 text-rose-700",
-                    )}
-                  >
-                    {question.isCorrect ? "Benar" : "Salah"}
-                  </span>
-                </div>
-
-                <div className="space-y-3 px-4 py-4">
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-                      <p className="text-[11px] text-emerald-700 font-medium">
-                        Jawaban benar
-                      </p>
-                      <p className="mt-1 text-sm font-semibold text-emerald-800">
-                        {correctOption ? (
-                          <>
-                            {correctOption.option}.{" "}
-                            <MathText text={correctOption.textAnswer ?? ""} />
-                          </>
-                        ) : (
-                          "Tidak ditemukan"
-                        )}
-                      </p>
-                      {correctOption?.imageAnswerUrl ? (
-                        <div className="mt-3">
-                          {renderMediaPreview(
-                            correctOption.imageAnswerUrl,
-                            `Jawaban benar soal ${index + 1}`,
-                          )}
-                        </div>
-                      ) : null}
+          {diagnosticReviewQuestions.map((question, index) => (
+            <article
+              key={question.id}
+              className="overflow-hidden rounded-2xl border border-lottie-mist bg-white shadow-xs"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-lottie-mist bg-lottie-pearl/50 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-lottie-zinc-400">
+                    Soal {index + 1} ·{" "}
+                    {
+                      FLEXIBLE_QUESTION_TYPE_LABEL[
+                        getFlexibleQuestionType(question)
+                      ]
+                    }
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-lottie-midnight">
+                    <MathText text={question.textQuestion ?? ""} />
+                  </p>
+                  {question.imageQuestionUrl ? (
+                    <div className="mt-3 max-w-[420px]">
+                      {renderMediaPreview(
+                        question.imageQuestionUrl,
+                        `Gambar soal ${index + 1}`,
+                      )}
                     </div>
-                  </div>
-
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    {question.options.map((option) => {
-                      const isSelected =
-                        option.id === question.selectedOptionId;
-                      const isCorrect = option.id === question.correctOptionId;
-
-                      return (
-                        <div
-                          key={option.id}
-                          className={cn(
-                            "rounded-xl border p-3 text-sm",
-                            isCorrect
-                              ? "border-emerald-200 bg-emerald-50"
-                              : isSelected
-                                ? "border-rose-200 bg-rose-50"
-                                : "border-lottie-mist bg-white",
-                          )}
-                        >
-                          <p className="font-semibold text-lottie-midnight">
-                            {option.option}
-                          </p>
-                          <p className="mt-1 text-lottie-zinc-600">
-                            <MathText text={option.textAnswer ?? ""} />
-                          </p>
-                          {option.imageAnswerUrl ? (
-                            <div className="mt-2">
-                              {renderMediaPreview(
-                                option.imageAnswerUrl,
-                                `Opsi ${option.option} soal ${index + 1}`,
-                              )}
-                            </div>
-                          ) : null}
-                          <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                            {isCorrect ? (
-                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-700">
-                                Benar
-                              </span>
-                            ) : null}
-                            {isSelected ? (
-                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-blue-700">
-                                Dipilih
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  ) : null}
                 </div>
-              </article>
-            );
-          })}
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                    question.isCorrect
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-rose-50 text-rose-700",
+                  )}
+                >
+                  {question.isCorrect ? "Benar" : "Salah"}
+                </span>
+              </div>
+              <div className="px-4 py-4">{renderReviewBase(question)}</div>
+            </article>
+          ))}
         </div>
       );
     };
@@ -1704,102 +1954,53 @@ export default function ClassDiagnosisContentPageTemplate({
                 ) : null}
 
                 <div className="space-y-2">
-                  {question.variants.map((variant) => {
-                    const selectedOption = variant.options.find(
-                      (option) => option.id === variant.selectedOptionId,
-                    );
-                    const correctOption = variant.options.find(
-                      (option) => option.id === variant.correctOptionId,
-                    );
-
-                    return (
-                      <div
-                        key={variant.id}
-                        className="rounded-xl border border-lottie-mist bg-lottie-pearl/50 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                  {question.variants.map((variant) => (
+                    <div
+                      key={variant.id}
+                      className="rounded-xl border border-lottie-mist bg-lottie-pearl/50 p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-semibold text-lottie-midnight">
                             Paket {variant.packageLabel}
                           </p>
-                          <span
-                            className={cn(
-                              "rounded-full px-2.5 py-1 text-[11px] font-semibold",
-                              variant.isCorrect
-                                ? "bg-emerald-50 text-emerald-700"
-                                : "bg-rose-50 text-rose-700",
-                            )}
-                          >
-                            {variant.isCorrect ? "Benar" : "Salah"}
+                          <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                            {
+                              FLEXIBLE_QUESTION_TYPE_LABEL[
+                                getFlexibleQuestionType(variant)
+                              ]
+                            }
                           </span>
                         </div>
-
-                        <p className="mt-2 text-sm text-lottie-zinc-600">
-                          <MathText text={variant.textQuestion ?? ""} />
-                        </p>
-                        {variant.imageQuestionUrl ? (
-                          <div className="mt-3">
-                            {renderMediaPreview(
-                              variant.imageQuestionUrl,
-                              `Gambar paket ${variant.packageLabel} soal ${index + 1}`,
-                            )}
-                          </div>
-                        ) : null}
-
-                        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                          <div className="rounded-xl border border-lottie-mist bg-white p-3">
-                            <p className="text-[11px] text-lottie-zinc-500">
-                              Jawaban kamu
-                            </p>
-                            <p className="mt-1 text-sm font-semibold text-lottie-midnight">
-                              {selectedOption ? (
-                                <>
-                                  {selectedOption.option}.{" "}
-                                  <MathText
-                                    text={selectedOption.textAnswer ?? ""}
-                                  />
-                                </>
-                              ) : (
-                                "Tidak menjawab"
-                              )}
-                            </p>
-                            {selectedOption?.imageAnswerUrl ? (
-                              <div className="mt-3">
-                                {renderMediaPreview(
-                                  selectedOption.imageAnswerUrl,
-                                  `Jawaban kamu paket ${variant.packageLabel} soal ${index + 1}`,
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
-                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-                            <p className="text-[11px] text-emerald-700 font-medium">
-                              Jawaban benar
-                            </p>
-                            <p className="mt-1 text-sm font-semibold text-emerald-800">
-                              {correctOption ? (
-                                <>
-                                  {correctOption.option}.{" "}
-                                  <MathText
-                                    text={correctOption.textAnswer ?? ""}
-                                  />
-                                </>
-                              ) : (
-                                "Tidak ditemukan"
-                              )}
-                            </p>
-                            {correctOption?.imageAnswerUrl ? (
-                              <div className="mt-3">
-                                {renderMediaPreview(
-                                  correctOption.imageAnswerUrl,
-                                  `Jawaban benar paket ${variant.packageLabel} soal ${index + 1}`,
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
+                        <span
+                          className={cn(
+                            "rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                            variant.isCorrect
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-rose-50 text-rose-700",
+                          )}
+                        >
+                          {variant.isCorrect ? "Benar" : "Salah"}
+                        </span>
                       </div>
-                    );
-                  })}
+
+                      <p className="mt-2 text-sm text-lottie-zinc-600">
+                        <MathText text={variant.textQuestion ?? ""} />
+                      </p>
+                      {variant.imageQuestionUrl ? (
+                        <div className="mt-3">
+                          {renderMediaPreview(
+                            variant.imageQuestionUrl,
+                            `Gambar paket ${variant.packageLabel} soal ${index + 1}`,
+                          )}
+                        </div>
+                      ) : null}
+
+                      <div className="mt-3">
+                        {renderReviewBase(variant)}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </article>
@@ -1859,7 +2060,9 @@ export default function ClassDiagnosisContentPageTemplate({
           >
             <p className="text-sm text-lottie-zinc-500">Ringkasan Hasil</p>
             <p className="mt-1 text-xl font-semibold text-lottie-midnight">
-              {isReviewRemedial ? totalQuestionsResolved : answeredCount}/
+              {isReviewRemedial
+                ? totalQuestionsResolved
+                : diagnosticReviewAnsweredCount}/
               {totalQuestionsResolved} soal terjawab
             </p>
             <p className="mt-1 text-sm text-lottie-zinc-600">
@@ -1936,9 +2139,12 @@ export default function ClassDiagnosisContentPageTemplate({
     );
   }
 
-  const selectedOptionId = activeQuestion ? answers[activeQuestion.id] : null;
   const canSubmitCurrentQuestion = Boolean(
-    activeQuestion && answers[activeQuestion.id],
+    activeQuestion &&
+      isFlexibleQuestionAnswered(activeQuestion, {
+        selectedOptions: selectedOptionAnswers,
+        statementAnswers: diagnosticStatementAnswers,
+      }),
   );
 
   if (isRemedial) {
@@ -1997,6 +2203,13 @@ export default function ClassDiagnosisContentPageTemplate({
                 <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
                   Remedial
                 </span>
+                <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+                  {FLEXIBLE_QUESTION_TYPE_LABEL[
+                    currentVariant
+                      ? getFlexibleQuestionType(currentVariant)
+                      : "MULTIPLE_CHOICE"
+                  ]}
+                </span>
                 <span className="rounded-full border border-lottie-mist bg-lottie-pearl/50 px-3 py-1 text-xs font-semibold text-lottie-zinc-600">
                   Paket {currentVariant?.packageLabel ?? "A"}
                 </span>
@@ -2017,50 +2230,115 @@ export default function ClassDiagnosisContentPageTemplate({
                 </div>
               ) : null}
 
-              <div className="mt-4 space-y-2.5">
-                {(currentVariant?.options ?? []).map((option) => {
-                  const isSelected = selectedRemedialOptionId === option.id;
+              <div className="mt-4">
+                {currentVariant &&
+                getFlexibleQuestionType(currentVariant) ===
+                  "COMPLEX_TRUE_FALSE" ? (
+                  <div className="overflow-x-auto rounded-2xl border border-lottie-mist">
+                    <table className="w-full min-w-[480px] text-sm">
+                      <thead className="bg-lottie-pearl/70 text-left text-xs uppercase tracking-wide text-lottie-zinc-500">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Pernyataan</th>
+                          <th className="w-20 px-3 py-2 text-center font-semibold">
+                            Benar
+                          </th>
+                          <th className="w-20 px-3 py-2 text-center font-semibold">
+                            Salah
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(currentVariant.statements ?? []).map((statement) => (
+                          <tr
+                            key={statement.id}
+                            className="border-t border-lottie-mist align-top"
+                          >
+                            <td className="px-3 py-3 text-lottie-zinc-600">
+                              <MathText text={statement.statementText} />
+                            </td>
+                            {[true, false].map((value) => (
+                              <td
+                                key={String(value)}
+                                className="px-3 py-3 text-center"
+                              >
+                                <input
+                                  type="radio"
+                                  name={`remedial-statement-${currentVariant.variantId}-${statement.id}`}
+                                  checked={
+                                    remedialStatementAnswers[statement.id] ===
+                                    value
+                                  }
+                                  disabled={discussionShow}
+                                  onChange={() =>
+                                    handleSelectRemedialStatement(
+                                      statement.id,
+                                      value,
+                                    )
+                                  }
+                                  className="h-4 w-4 accent-lottie-teal"
+                                />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(currentVariant?.options ?? []).map((option, index) => {
+                      const isSelected = selectedRemedialOptionIds.includes(
+                        option.id,
+                      );
+                      const isMultiple =
+                        currentVariant &&
+                        getFlexibleQuestionType(currentVariant) === "MCMA";
 
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      disabled={discussionShow}
-                      onClick={() => handleSelectRemedialOption(option.id)}
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition",
-                        isSelected
-                          ? "border-lottie-teal/40 bg-lottie-teal/5"
-                          : "border-lottie-mist bg-white hover:bg-lottie-pearl",
-                        discussionShow && "cursor-not-allowed opacity-60",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
-                          isSelected
-                            ? "border-lottie-teal bg-lottie-teal text-white"
-                            : "border-lottie-mist bg-white text-lottie-zinc-500",
-                        )}
-                      >
-                        {option.option}
-                      </span>
-                      <div className="flex flex-col">
-                        <span className="text-sm text-lottie-zinc-600">
-                          <MathText text={option.textAnswer ?? ""} />
-                        </span>
-                        {option.imageAnswerUrl ? (
-                          <div className="mt-2 max-w-[320px]">
-                            {renderMediaPreview(
-                              option.imageAnswerUrl,
-                              `Gambar jawaban ${option.option}`,
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          disabled={discussionShow}
+                          onClick={() => handleSelectRemedialOption(option.id)}
+                          className={cn(
+                            "flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition",
+                            isSelected
+                              ? "border-lottie-teal/40 bg-lottie-teal/5"
+                              : "border-lottie-mist bg-white hover:bg-lottie-pearl",
+                            discussionShow && "cursor-not-allowed opacity-60",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
+                              isSelected
+                                ? "border-lottie-teal bg-lottie-teal text-white"
+                                : "border-lottie-mist bg-white text-lottie-zinc-500",
                             )}
+                          >
+                            {option.option || labelForOption(index)}
+                          </span>
+                          <div className="flex flex-col">
+                            <span className="text-sm text-lottie-zinc-600">
+                              <MathText text={option.textAnswer ?? ""} />
+                            </span>
+                            {option.imageAnswerUrl ? (
+                              <div className="mt-2 max-w-[320px]">
+                                {renderMediaPreview(
+                                  option.imageAnswerUrl,
+                                  `Gambar jawaban ${option.option || labelForOption(index)}`,
+                                )}
+                              </div>
+                            ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    </button>
-                  );
-                })}
+                          <span className="ml-auto text-[11px] font-semibold text-lottie-zinc-400">
+                            {isMultiple ? "checkbox" : "radio"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Discussion / Video Panel (Only visible when student answered incorrectly) */}
@@ -2122,7 +2400,7 @@ export default function ClassDiagnosisContentPageTemplate({
                   type="button"
                   onClick={handleCorrectRemedial}
                   disabled={
-                    !selectedRemedialOptionId ||
+                    !canSubmitRemedialAnswer ||
                     !emotion.hasSample ||
                     emotion.noFaceWarning ||
                     submitRemedialVariantMutation.isPending
@@ -2137,7 +2415,9 @@ export default function ClassDiagnosisContentPageTemplate({
                         ? "Wajah tidak terdeteksi..."
                         : !emotion.hasSample
                           ? "Pastikan wajah di kamera..."
-                          : "Kirim Jawaban"}
+                          : !canSubmitRemedialAnswer
+                            ? "Lengkapi jawaban dulu..."
+                            : "Kirim Jawaban"}
                 </button>
               )}
             </div>
@@ -2160,7 +2440,7 @@ export default function ClassDiagnosisContentPageTemplate({
                 <div className="absolute bottom-0 left-0 right-0 bg-black/50 px-2 py-1 text-center">
                   <p className="text-xs font-semibold text-white/90">
                     {emotion.ready
-                      ? (emotion.currentEmotion?.label ?? "Mendeteksi...")
+                      ? (currentEmotionLabel ?? "Mendeteksi...")
                       : emotion.error
                         ? "Error kamera"
                         : "Memuat..."}
@@ -2258,51 +2538,115 @@ export default function ClassDiagnosisContentPageTemplate({
               </div>
             ) : null}
 
-            <div className="mt-4 space-y-2.5">
-              {(activeQuestion?.options ?? []).map((option) => {
-                const isSelected = selectedOptionId === option.id;
+            <div className="mt-4">
+              {activeQuestion &&
+              activeQuestion.questionType === "COMPLEX_TRUE_FALSE" ? (
+                <div className="overflow-x-auto rounded-2xl border border-lottie-mist">
+                  <table className="w-full min-w-[480px] text-sm">
+                    <thead className="bg-lottie-pearl/70 text-left text-xs uppercase tracking-wide text-lottie-zinc-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Pernyataan</th>
+                        <th className="w-20 px-3 py-2 text-center font-semibold">
+                          Benar
+                        </th>
+                        <th className="w-20 px-3 py-2 text-center font-semibold">
+                          Salah
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(activeQuestion.statements ?? []).map((statement) => (
+                        <tr
+                          key={statement.id}
+                          className="border-t border-lottie-mist align-top"
+                        >
+                          <td className="px-3 py-3 text-lottie-zinc-600">
+                            <MathText text={statement.text} />
+                          </td>
+                          {[true, false].map((value) => (
+                            <td
+                              key={String(value)}
+                              className="px-3 py-3 text-center"
+                            >
+                              <input
+                                type="radio"
+                                name={`diagnostic-statement-${activeQuestion.id}-${statement.id}`}
+                                checked={
+                                  diagnosticStatementAnswers[activeQuestion.id]?.[
+                                    statement.id
+                                  ] === value
+                                }
+                                onChange={() =>
+                                  handleSelectDiagnosticStatement(
+                                    activeQuestion.id,
+                                    statement.id,
+                                    value,
+                                  )
+                                }
+                                className="h-4 w-4 accent-lottie-teal"
+                              />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {(activeQuestion?.options ?? []).map((option) => {
+                    const isSelected = (
+                      selectedOptionAnswers[activeQuestion?.id ?? ""] ?? []
+                    ).includes(option.id);
+                    const isMultiple =
+                      activeQuestion?.questionType === "MCMA";
 
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() =>
-                      activeQuestion &&
-                      handleSelectAnswer(activeQuestion.id, option.id)
-                    }
-                    className={cn(
-                      "flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition",
-                      isSelected
-                        ? "border-lottie-teal/40 bg-lottie-teal/5"
-                        : "border-lottie-mist bg-white hover:bg-lottie-pearl",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
-                        isSelected
-                          ? "border-lottie-teal bg-lottie-teal text-white"
-                          : "border-lottie-mist bg-white text-lottie-zinc-500",
-                      )}
-                    >
-                      {option.label}
-                    </span>
-                    <div className="flex flex-col">
-                      <span className="text-sm text-lottie-zinc-600">
-                        <MathText text={option.text} />
-                      </span>
-                      {option.imageAnswerUrl ? (
-                        <div className="mt-2 max-w-[320px]">
-                          {renderMediaPreview(
-                            option.imageAnswerUrl,
-                            `Gambar jawaban ${option.label}`,
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() =>
+                          activeQuestion &&
+                          handleSelectAnswer(activeQuestion, option.id)
+                        }
+                        className={cn(
+                          "flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition",
+                          isSelected
+                            ? "border-lottie-teal/40 bg-lottie-teal/5"
+                            : "border-lottie-mist bg-white hover:bg-lottie-pearl",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
+                            isSelected
+                              ? "border-lottie-teal bg-lottie-teal text-white"
+                              : "border-lottie-mist bg-white text-lottie-zinc-500",
                           )}
+                        >
+                          {option.label}
+                        </span>
+                        <div className="flex flex-col">
+                          <span className="text-sm text-lottie-zinc-600">
+                            <MathText text={option.text} />
+                          </span>
+                          {option.imageAnswerUrl ? (
+                            <div className="mt-2 max-w-[320px]">
+                              {renderMediaPreview(
+                                option.imageAnswerUrl,
+                                `Gambar jawaban ${option.label}`,
+                              )}
+                            </div>
+                          ) : null}
                         </div>
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              })}
+                        <span className="ml-auto text-[11px] font-semibold text-lottie-zinc-400">
+                          {isMultiple ? "checkbox" : "radio"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -2360,7 +2704,10 @@ export default function ClassDiagnosisContentPageTemplate({
             <div className="mt-2 flex flex-wrap gap-2">
               {diagnosticQuestions.map((question, index) => {
                 const isActive = index === activeQuestionIndex;
-                const isAnswered = Boolean(answers[question.id]);
+                const isAnswered = isFlexibleQuestionAnswered(question, {
+                  selectedOptions: selectedOptionAnswers,
+                  statementAnswers: diagnosticStatementAnswers,
+                });
 
                 return (
                   <button
