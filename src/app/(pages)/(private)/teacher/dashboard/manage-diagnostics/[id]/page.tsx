@@ -8,3 +8,4 @@ export default async function TeacherPreviewDiagnosticPage({ params }: IProps) {
   const { id } = await params;
   return <TeacherPreviewDiagnosticTemplate id={id} />;
 }
+//

@@ -3,3 +3,4 @@ import TeacherCreateDiagnosticTemplate from "@/components/templates/pages/dashbo
 export default function TeacherCreateDiagnosticPage() {
   return <TeacherCreateDiagnosticTemplate />;
 }
+//
