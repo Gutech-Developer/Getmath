@@ -5,6 +5,10 @@ interface IProps {
   role?: "admin" | "teacher";
 }
 
-export default function TeacherCreateDiagnosticTemplate({ editId, role = "teacher" }: IProps) {
+export default function TeacherCreateDiagnosticTemplate({
+  editId,
+  role = "teacher",
+}: IProps) {
   return <TeacherCreateDiagnosticContent editId={editId} role={role} />;
 }
+//
