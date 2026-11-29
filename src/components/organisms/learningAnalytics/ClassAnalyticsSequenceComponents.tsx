@@ -139,9 +139,20 @@ export function MaterialPreviewPanel({
   );
 }
 
-export function DiagnosticPreviewBody({ test }: { test: GsDiagnosticTest }) {
+export function DiagnosticPreviewBody({
+  test,
+  singleQuestion = false,
+}: {
+  test: GsDiagnosticTest;
+  singleQuestion?: boolean;
+}) {
   const questions = test.questions ?? [];
   const totalQuestions = questions.length;
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
+  const safeQuestionIndex = Math.min(
+    activeQuestionIndex,
+    Math.max(questions.length - 1, 0),
+  );
 
   return (
     <div className="space-y-6">
@@ -175,9 +186,54 @@ export function DiagnosticPreviewBody({ test }: { test: GsDiagnosticTest }) {
       )}
 
       {questions.length > 0 ? (
-        <section className="overflow-hidden rounded-3xl border border-[#E5E7EB] bg-white">
+        <div
+          className={cn(
+            singleQuestion &&
+              "grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]",
+          )}
+        >
+          {singleQuestion ? (
+            <aside className="h-fit rounded-2xl border border-[#E5E7EB] bg-white p-4 lg:sticky lg:top-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#111827]">
+                  Navigasi Soal
+                </p>
+                <span className="text-xs text-[#9CA3AF]">
+                  {questions.length} soal
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-6 gap-2 sm:grid-cols-8 lg:grid-cols-4">
+                {questions.map((question, questionIndex) => (
+                  <button
+                    key={question.id}
+                    type="button"
+                    aria-pressed={questionIndex === safeQuestionIndex}
+                    onClick={() => setActiveQuestionIndex(questionIndex)}
+                    className={cn(
+                      "flex h-10 items-center justify-center rounded-xl border text-sm font-semibold transition",
+                      questionIndex === safeQuestionIndex
+                        ? "border-lottie-teal bg-lottie-teal text-white"
+                        : "border-[#E5E7EB] bg-white text-[#6B7280] hover:border-lottie-teal/40",
+                    )}
+                  >
+                    {questionIndex + 1}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-3 border-t border-[#E5E7EB] pt-3 text-xs text-[#6B7280]">
+                Soal {safeQuestionIndex + 1} dari {questions.length}
+              </p>
+            </aside>
+          ) : null}
+
+          <div className="space-y-3">
+            <section className="overflow-hidden rounded-3xl border border-[#E5E7EB] bg-white">
           <div className="space-y-3 p-4">
-            {questions.map((question, questionIndex) => (
+            {questions.map((question, questionIndex) => {
+              if (singleQuestion && questionIndex !== safeQuestionIndex) {
+                return null;
+              }
+              return (
               <div
                 key={question.id}
                 className="rounded-2xl border border-[#E5E7EB] bg-white"
@@ -273,9 +329,42 @@ export function DiagnosticPreviewBody({ test }: { test: GsDiagnosticTest }) {
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
-        </section>
+            </section>
+
+            {singleQuestion ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveQuestionIndex((current) => Math.max(0, current - 1))
+                  }
+                  disabled={safeQuestionIndex === 0}
+                  className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                >
+                  ← Sebelumnya
+                </button>
+                <p className="text-xs font-medium text-[#9CA3AF]">
+                  Soal {safeQuestionIndex + 1} dari {questions.length}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveQuestionIndex((current) =>
+                      Math.min(questions.length - 1, current + 1),
+                    )
+                  }
+                  disabled={safeQuestionIndex === questions.length - 1}
+                  className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                >
+                  Selanjutnya →
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );
