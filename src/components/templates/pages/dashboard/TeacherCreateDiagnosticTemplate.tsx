@@ -11,4 +11,3 @@ export default function TeacherCreateDiagnosticTemplate({
 }: IProps) {
   return <TeacherCreateDiagnosticContent editId={editId} role={role} />;
 }
-//
