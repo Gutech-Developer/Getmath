@@ -8,7 +8,6 @@ import PlusIcon from "@/components/atoms/icons/PlusIcon";
 import TrashIcon from "@/components/atoms/icons/TrashIcon";
 import { Modal } from "@/components/molecules/Modal";
 import SearchableInput from "@/components/atoms/SearchableInput";
-import { FLEXIBLE_QUESTION_TYPE_LABEL } from "@/constant/flexibleOption";
 import { getGsFieldErrors, GsApiError } from "@/libs/api";
 import { showToast } from "@/libs/toast";
 import {
@@ -118,39 +117,24 @@ function hydrateVariant(
   variant?: GsRemedialVariant,
 ): IVariantDraft {
   if (!variant) return createVariant();
-  const questionType = variant.questionType ?? "MULTIPLE_CHOICE";
   const options = [...(variant.options ?? [])].sort(
     (left, right) => (left.orderNumber ?? 0) - (right.orderNumber ?? 0),
   );
-  const statements = [...(variant.statements ?? [])].sort(
-    (left, right) => (left.orderNumber ?? 0) - (right.orderNumber ?? 0),
-  );
+  const firstCorrectIndex = options.findIndex((option) => option.isCorrect);
   return {
     id: variant.id,
-    questionType,
+    questionType: "MULTIPLE_CHOICE",
     prompt: latexTextToTiptapHtml(variant.textQuestion ?? ""),
     options:
       options.length > 0
-        ? options.map((option) => ({
+        ? options.map((option, index) => ({
             key: option.id,
             id: option.id,
             text: latexTextToTiptapHtml(option.textAnswer ?? ""),
-            isCorrect: option.isCorrect,
+            isCorrect: index === firstCorrectIndex,
           }))
-        : questionType === "COMPLEX_TRUE_FALSE"
-          ? []
-          : [createOption(), createOption()],
-    statements:
-      statements.length > 0
-        ? statements.map((statement) => ({
-            key: statement.id,
-            id: statement.id,
-            text: latexTextToTiptapHtml(statement.statementText),
-            isTrue: statement.isTrue,
-          }))
-        : questionType === "COMPLEX_TRUE_FALSE"
-          ? [createStatement()]
-          : [],
+        : [createOption(), createOption()],
+    statements: [],
     pembahasan: latexTextToTiptapHtml(variant.discussionText ?? ""),
     videoUrl: variant.discussionVideoUrl ?? "",
   };
@@ -188,7 +172,7 @@ function buildPayload(
       return {
         ...(isUpsert && variant.id ? { id: variant.id } : {}),
         packageLabel: label,
-        questionType: variant.questionType,
+        questionType: "MULTIPLE_CHOICE" as const,
         textQuestion:
           tiptapHtmlToLatexHtml(variant.prompt) ||
           `Soal ${label} ${questionIndex + 1}`,
@@ -196,23 +180,11 @@ function buildPayload(
         ...(variant.videoUrl.trim()
           ? { discussionVideoUrl: variant.videoUrl.trim() }
           : {}),
-        ...(variant.questionType === "COMPLEX_TRUE_FALSE"
-          ? {
-              statements: variant.statements.map((statement) => ({
-                ...(isUpsert && statement.id ? { id: statement.id } : {}),
-                statementText:
-                  tiptapHtmlToLatexHtml(statement.text) || "-",
-                isTrue: statement.isTrue,
-              })),
-            }
-          : {
-              options: variant.options.map((option) => ({
-                ...(isUpsert && option.id ? { id: option.id } : {}),
-                textAnswer:
-                  tiptapHtmlToLatexHtml(option.text) || "-",
-                isCorrect: option.isCorrect,
-              })),
-            }),
+        options: variant.options.map((option) => ({
+          ...(isUpsert && option.id ? { id: option.id } : {}),
+          textAnswer: tiptapHtmlToLatexHtml(option.text) || "-",
+          isCorrect: option.isCorrect,
+        })),
       };
     }),
   }));
@@ -443,65 +415,6 @@ export default function TeacherCreateRemedialContent({
     });
   };
 
-  const updateQuestionType = (
-    questionId: string,
-    nextType: QuestionType,
-  ) => {
-    const current = questions.find((question) => question.id === questionId);
-    if (!current) return;
-    const variant = current.variants[activePackage];
-    if (variant.questionType === nextType) return;
-    if (
-      (variant.questionType === "COMPLEX_TRUE_FALSE") !==
-      (nextType === "COMPLEX_TRUE_FALSE")
-    ) {
-      const confirmed = window.confirm(
-        nextType === "COMPLEX_TRUE_FALSE"
-          ? `Ganti Paket ${activePackage} ke Benar/Salah Kompleks? Opsi jawaban paket ini akan dikosongkan.`
-          : `Ganti Paket ${activePackage} ke pilihan ganda? Pernyataan paket ini akan dikosongkan.`,
-      );
-      if (!confirmed) return;
-    }
-    if (
-      variant.questionType === "MCMA" &&
-      nextType === "MULTIPLE_CHOICE" &&
-      variant.options.filter((option) => option.isCorrect).length > 1
-    ) {
-      showToast.info("Kunci paket direset. Pilih ulang tepat satu jawaban benar.");
-    }
-
-    updateVariant(questionId, (currentVariant) => {
-      if (nextType === "COMPLEX_TRUE_FALSE") {
-        return {
-          ...currentVariant,
-          questionType: nextType,
-          options: [],
-          statements:
-            currentVariant.statements.length > 0
-              ? currentVariant.statements
-              : [createStatement()],
-        };
-      }
-      const options =
-        currentVariant.options.length >= 2
-          ? currentVariant.options
-          : [createOption(), createOption()];
-      const correctCount = options.filter((option) => option.isCorrect).length;
-      return {
-        ...currentVariant,
-        questionType: nextType,
-        options:
-          nextType === "MULTIPLE_CHOICE" && correctCount > 1
-            ? options.map((option, index) => ({
-                ...option,
-                isCorrect:
-                  index === options.findIndex((item) => item.isCorrect),
-              }))
-            : options,
-        statements: [],
-      };
-    });
-  };
 
   const addStatement = (questionId: string) => {
     updateVariant(questionId, (variant) => ({
@@ -1057,24 +970,6 @@ export default function TeacherCreateRemedialContent({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={variant.questionType}
-                        onChange={(event) =>
-                          updateQuestionType(
-                            question.id,
-                            event.target.value as QuestionType,
-                          )
-                        }
-                        className="rounded-xl border border-[#D1D5DB] px-3 py-2 text-sm"
-                      >
-                        {Object.entries(FLEXIBLE_QUESTION_TYPE_LABEL).map(
-                          ([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          ),
-                        )}
-                      </select>
                       <button
                         type="button"
                         onClick={() => removeQuestion(question.id)}
