@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useGsRemedialTestById } from "@/services";
 import { cn, resolveAssetUrl } from "@/libs/utils";
 import MathText from "@/components/atoms/MathText";
+import { FLEXIBLE_QUESTION_TYPE_LABEL } from "@/constant/flexibleOption";
 import type { GsRemedialTest, GsRemedialVariant } from "@/types/gs-remedial";
 
 function getYouTubeEmbedUrl(url: string): string | null {
@@ -25,14 +26,26 @@ function getYouTubeEmbedUrl(url: string): string | null {
   }
 }
 
-export function RemedialPreviewBody({ test }: { test: GsRemedialTest }) {
+export function RemedialPreviewBody({
+  test,
+  singleQuestion = false,
+}: {
+  test: GsRemedialTest;
+  singleQuestion?: boolean;
+}) {
   const [activePackage, setActivePackage] = useState<string>("A");
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
 
   const labels = new Set<string>();
   test.questions?.forEach((q) => {
     q.variants?.forEach((v) => labels.add(v.packageLabel));
   });
   const packageLabels = Array.from(labels).sort();
+  const questions = test.questions ?? [];
+  const safeQuestionIndex = Math.min(
+    activeQuestionIndex,
+    Math.max(questions.length - 1, 0),
+  );
 
   return (
     <div className="space-y-6">
@@ -83,8 +96,58 @@ export function RemedialPreviewBody({ test }: { test: GsRemedialTest }) {
             })}
           </div>
 
-          <div className="divide-y divide-[#E5E7EB]">
-            {test.questions?.map((question, i) => {
+          <div
+            className={cn(
+              "p-4",
+              singleQuestion
+                ? "grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]"
+                : "",
+            )}
+          >
+            {singleQuestion ? (
+              <aside className="h-fit rounded-2xl border border-[#E5E7EB] bg-white p-4 lg:sticky lg:top-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-[#111827]">
+                    Navigasi Soal
+                  </p>
+                  <span className="text-xs text-[#9CA3AF]">
+                    {questions.length} soal
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-6 gap-2 sm:grid-cols-8 lg:grid-cols-4">
+                  {questions.map((question, questionIndex) => (
+                    <button
+                      key={question.id}
+                      type="button"
+                      aria-pressed={questionIndex === safeQuestionIndex}
+                      onClick={() => setActiveQuestionIndex(questionIndex)}
+                      className={cn(
+                        "flex h-10 items-center justify-center rounded-xl border text-sm font-semibold transition",
+                        questionIndex === safeQuestionIndex
+                          ? "border-lottie-teal bg-lottie-teal text-white"
+                          : "border-[#E5E7EB] bg-white text-[#6B7280] hover:border-lottie-teal/40",
+                      )}
+                    >
+                      {questionIndex + 1}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 border-t border-[#E5E7EB] pt-3 text-xs text-[#6B7280]">
+                  Paket {activePackage} · Soal {safeQuestionIndex + 1} dari{" "}
+                  {questions.length}
+                </p>
+              </aside>
+            ) : null}
+
+            <div
+              className={cn(
+                singleQuestion
+                  ? "space-y-3"
+                  : "divide-y divide-[#E5E7EB]",
+              )}
+            >
+            {questions.map((question, i) => {
+              if (singleQuestion && i !== safeQuestionIndex) return null;
               const variant = question.variants?.find(
                 (v) => v.packageLabel === activePackage,
               );
@@ -121,43 +184,75 @@ export function RemedialPreviewBody({ test }: { test: GsRemedialTest }) {
                         )}
                       </div>
 
-                      {/* Options */}
-                      <ul className="space-y-2">
-                        {variant.options?.map((opt) => (
-                          <li
-                            key={opt.id || opt.option}
-                            className={cn(
-                              "flex items-center gap-3 rounded-xl border p-3 text-sm",
-                              opt.isCorrect
-                                ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]"
-                                : "border-[#E5E7EB] bg-white text-[#4B5563]",
-                            )}
-                          >
-                            <span
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+                          {
+                            FLEXIBLE_QUESTION_TYPE_LABEL[
+                              variant.questionType ?? "MULTIPLE_CHOICE"
+                            ]
+                          }
+                        </span>
+                      </div>
+
+                      {variant.questionType === "COMPLEX_TRUE_FALSE" ? (
+                        <ul className="space-y-2">
+                          {(variant.statements ?? []).map((statement) => (
+                            <li
+                              key={statement.id}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white p-3 text-sm"
+                            >
+                              <MathText text={statement.statementText} />
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                                  statement.isTrue
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-rose-50 text-rose-700",
+                                )}
+                              >
+                                {statement.isTrue ? "Benar" : "Salah"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <ul className="space-y-2">
+                          {(variant.options ?? []).map((opt) => (
+                            <li
+                              key={opt.id || opt.option}
                               className={cn(
-                                "flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-semibold",
+                                "flex items-center gap-3 rounded-xl border p-3 text-sm",
                                 opt.isCorrect
-                                  ? "bg-[#34D399] text-white"
-                                  : "bg-[#F3F4F6] text-[#374151]",
+                                  ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]"
+                                  : "border-[#E5E7EB] bg-white text-[#4B5563]",
                               )}
                             >
-                              {opt.option}
-                            </span>
-                            <div className="min-w-0 flex-1 space-y-3">
-                              <div className="prose prose-sm max-w-none">
-                                <MathText text={opt.textAnswer || ""} />
+                              <span
+                                className={cn(
+                                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-semibold",
+                                  opt.isCorrect
+                                    ? "bg-[#34D399] text-white"
+                                    : "bg-[#F3F4F6] text-[#374151]",
+                                )}
+                              >
+                                {opt.option}
+                              </span>
+                              <div className="min-w-0 flex-1 space-y-3">
+                                <div className="prose prose-sm max-w-none">
+                                  <MathText text={opt.textAnswer || ""} />
+                                </div>
+                                {opt.imageAnswerUrl && (
+                                  <img
+                                    src={resolveAssetUrl(opt.imageAnswerUrl)}
+                                    alt={`Gambar Opsi ${opt.option}`}
+                                    className="max-h-40 w-auto object-contain rounded-lg"
+                                  />
+                                )}
                               </div>
-                              {opt.imageAnswerUrl && (
-                                <img
-                                  src={resolveAssetUrl(opt.imageAnswerUrl)}
-                                  alt={`Gambar Opsi ${opt.option}`}
-                                  className="max-h-40 w-auto object-contain rounded-lg"
-                                />
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
 
                       {/* Pembahasan */}
                       {hasDiscussion && (discussionText || embed) && (
@@ -190,6 +285,37 @@ export function RemedialPreviewBody({ test }: { test: GsRemedialTest }) {
                 </div>
               );
             })}
+
+            {singleQuestion ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveQuestionIndex((current) => Math.max(0, current - 1))
+                  }
+                  disabled={safeQuestionIndex === 0}
+                  className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                >
+                  ← Sebelumnya
+                </button>
+                <p className="text-xs font-medium text-[#9CA3AF]">
+                  Soal {safeQuestionIndex + 1} dari {questions.length}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveQuestionIndex((current) =>
+                      Math.min(questions.length - 1, current + 1),
+                    )
+                  }
+                  disabled={safeQuestionIndex === questions.length - 1}
+                  className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                >
+                  Selanjutnya →
+                </button>
+              </div>
+            ) : null}
+            </div>
           </div>
         </section>
       )}
@@ -239,7 +365,7 @@ export default function TeacherPreviewRemedialContent({ id, role = "teacher" }: 
 
   /* ------------------------------------------------------------------ */
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 pb-16">
+    <div className="w-full space-y-6 pb-16">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -276,7 +402,7 @@ export default function TeacherPreviewRemedialContent({ id, role = "teacher" }: 
         </button>
       </div>
 
-      <RemedialPreviewBody test={test} />
+      <RemedialPreviewBody test={test} singleQuestion />
     </div>
   );
 }

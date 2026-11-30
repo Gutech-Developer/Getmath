@@ -50,7 +50,7 @@ export default function TeacherPreviewDiagnosticContent({ id, role = "teacher" }
 
   /* ------------------------------------------------------------------ */
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 pb-16">
+    <div className="w-full space-y-6 pb-16">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -87,7 +87,7 @@ export default function TeacherPreviewDiagnosticContent({ id, role = "teacher" }
         </button>
       </div>
 
-      <DiagnosticPreviewBody test={test} />
+      <DiagnosticPreviewBody test={test} singleQuestion />
     </div>
   );
 }

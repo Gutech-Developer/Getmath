@@ -42,7 +42,7 @@ export function resolveSidebarContent(
   const isDashboardRoute =
     /^\/(student|teacher|admin|parent)\/dashboard(?:\/|$)/.test(
       normalizedPathname,
-    );
+    ) || /^\/student\/tka(?:\/|$)/.test(normalizedPathname);
 
   if (isDashboardRoute) {
     return {

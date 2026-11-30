@@ -1,25 +1,41 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import ChevronLeftIcon from "@/components/atoms/icons/ChevronLeftIcon";
 import PlusIcon from "@/components/atoms/icons/PlusIcon";
 import TrashIcon from "@/components/atoms/icons/TrashIcon";
-import { cn } from "@/libs/utils";
-import { showToast } from "@/libs/toast";
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import {
-  useGsCreateDiagnosticTest,
-  useGsUpdateDiagnosticTest,
-  useGsDiagnosticTestById,
-  useGsUploadFile,
-  useGsDeleteFile,
-  useGsAssignDiagnosticTestToTeacher,
-} from "@/services";
+import { Modal } from "@/components/molecules/Modal";
 import SearchableInput from "@/components/atoms/SearchableInput";
-import type { GsDiagnosticTest } from "@/types/gs-diagnostic-test";
-import MathText from "../atoms/MathText";
+import { getGsFieldErrors, GsApiError } from "@/libs/api";
+import { showToast } from "@/libs/toast";
+import {
+  cn,
+  latexTextToTiptapHtml,
+  tiptapHtmlToLatexHtml,
+} from "@/libs/utils";
+import {
+  useGsAssignDiagnosticTestToTeacher,
+  useGsCreateDiagnosticTest,
+  useGsDiagnosticTestById,
+  useGsUpdateDiagnosticTest,
+  useRichTextUpload,
+} from "@/services";
 import { useSearchUser } from "@/services/hooks/useUser";
+import type {
+  GsDiagnosticTest,
+  GsTestQuestion,
+} from "@/types/gs-diagnostic-test";
+import type { QuestionType } from "@/types/flexibleOption";
+import { labelForOption } from "@/utils/flexibleOption";
+import {
+  getFlexibleQuestionErrorMessage,
+  getFlexibleQuestionErrors,
+  parseFlexibleValidationErrors,
+  type ParsedFlexibleValidationErrors,
+} from "@/utils/flexibleOptionValidation";
+import { scrollToFirstTkaError } from "@/utils/tkaValidationErrors";
 
 const MathEditor = dynamic(() => import("@/components/atoms/MathEditor"), {
   ssr: false,
@@ -28,134 +44,153 @@ const MathEditor = dynamic(() => import("@/components/atoms/MathEditor"), {
   ),
 });
 
-type ChoiceKey = "A" | "B" | "C" | "D";
-const CHOICE_KEYS: ChoiceKey[] = ["A", "B", "C", "D"];
-
 interface IOptionDraft {
+  key: string;
   id?: string;
   text: string;
-}
-interface IQuestionDraft {
-  id: string;
-  isBackendId: boolean;
-  prompt: string;
-  options: Record<ChoiceKey, IOptionDraft>;
-  correctAnswer: ChoiceKey;
-  pembahasan: string;
+  isCorrect: boolean;
 }
 
-function createEmptyQuestion(index: number): IQuestionDraft {
+interface IStatementDraft {
+  key: string;
+  id?: string;
+  text: string;
+  isTrue: boolean;
+}
+
+interface IQuestionDraft {
+  id: string;
+  questionType: QuestionType;
+  prompt: string;
+  options: IOptionDraft[];
+  statements: IStatementDraft[];
+}
+
+const inputClass =
+  "w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50";
+
+function draftKey(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function createOption(): IOptionDraft {
+  return { key: draftKey("o"), text: "", isCorrect: false };
+}
+
+function createStatement(): IStatementDraft {
+  return { key: draftKey("s"), text: "", isTrue: true };
+}
+
+function createQuestion(): IQuestionDraft {
   return {
-    id: `q-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-    isBackendId: false,
+    id: draftKey("q"),
+    questionType: "MULTIPLE_CHOICE",
     prompt: "",
-    options: {
-      A: { text: "" },
-      B: { text: "" },
-      C: { text: "" },
-      D: { text: "" },
-    },
-    correctAnswer: "A",
-    pembahasan: "",
+    options: [createOption(), createOption()],
+    statements: [],
   };
 }
 
-function latexTextToTiptapHtml(text: string): string {
-  if (!text) return "";
-  
-  if (text.includes('data-type="inline-math"') || text.includes('data-type="block-math"')) {
-    return text;
-  }
+function hydrateQuestion(question: GsTestQuestion): IQuestionDraft {
+  const options = [...(question.options ?? [])].sort(
+    (left, right) =>
+      (left.orderNumber ?? 0) - (right.orderNumber ?? 0),
+  );
+  const firstCorrectIndex = options.findIndex((option) => option.isCorrect);
 
-  // 1. Convert block math $$...$$ to <div data-type="block-math" data-latex="..."></div>
-  let parsed = text.replace(/\$\$((?:[^$]|\$[^\n$])+)\$\$/g, (_, latex) => {
-    const cleanLatex = latex.replace(/"/g, "&quot;");
-    return `<div data-type="block-math" data-latex="${cleanLatex}"></div>`;
-  });
-  
-  // 2. Convert inline math $...$ to <span data-type="inline-math" data-latex="..."></span>
-  parsed = parsed.replace(/\$([^$\n]+)\$/g, (_, latex) => {
-    const cleanLatex = latex.replace(/"/g, "&quot;");
-    return `<span data-type="inline-math" data-latex="${cleanLatex}"></span>`;
-  });
-
-  // 3. Wrap plain text blocks in <p> tags if no HTML wrapper tags exist
-  const hasHtmlTags = /<\/?[a-z][\s\S]*>/i.test(text);
-  if (!hasHtmlTags) {
-    parsed = parsed
-      .split("\n")
-      .map((line) => `<p>${line || "<br>"}</p>`)
-      .join("");
-  }
-  
-  return parsed;
+  return {
+    id: question.id,
+    questionType: "MULTIPLE_CHOICE",
+    prompt: latexTextToTiptapHtml(question.textQuestion ?? ""),
+    options:
+      options.length > 0
+        ? options.map((option, index) => ({
+            key: option.id,
+            id: option.id,
+            text: latexTextToTiptapHtml(option.textAnswer ?? ""),
+            isCorrect: index === firstCorrectIndex,
+          }))
+        : [createOption(), createOption()],
+    statements: [],
+  };
 }
 
-function tiptapHtmlToLatexHtml(html: string): string {
-  if (!html) return "";
-  if (typeof window === "undefined") return html.replace(/<[^>]*>/g, "").trim();
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  function processNode(node: Node): string {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const el = node as Element;
-      const dt = el.getAttribute("data-type");
-      if (dt === "inline-math") {
-        const l = el.getAttribute("data-latex") ?? "";
-        return l ? `$${l}$` : "";
-      }
-      if (dt === "block-math") {
-        const l = el.getAttribute("data-latex") ?? "";
-        return l ? `$$${l}$$` : "";
-      }
-      const tag = el.tagName.toLowerCase();
-      const inner = Array.from(el.childNodes).map(processNode).join("");
-      const attributes = Array.from(el.attributes)
-        .map((attr) => `${attr.name}="${attr.value}"`)
-        .join(" ");
-      return `<${tag}${attributes ? " " + attributes : ""}>${inner}</${tag}>`;
-    }
-    return "";
-  }
-  return Array.from(doc.body.childNodes)
-    .map(processNode)
-    .join("")
-    .replace(/\n+$/, "");
+function prefillQuestions(test: GsDiagnosticTest): IQuestionDraft[] {
+  return test.questions?.length
+    ? test.questions.map(hydrateQuestion)
+    : [createQuestion()];
 }
 
-function prefillQuestions(dt: GsDiagnosticTest): IQuestionDraft[] {
-  if (!dt.questions?.length) return [createEmptyQuestion(1)];
-  return dt.questions.map((q, i) => ({
-    id: q.id,
-    isBackendId: true,
-    prompt: latexTextToTiptapHtml(q.textQuestion ?? `Soal ${i + 1}`),
-    options: {
-      A: {
-        text: latexTextToTiptapHtml(
-          q.options.find((o) => o.option === "A")?.textAnswer ?? "",
-        ),
-      },
-      B: {
-        text: latexTextToTiptapHtml(
-          q.options.find((o) => o.option === "B")?.textAnswer ?? "",
-        ),
-      },
-      C: {
-        text: latexTextToTiptapHtml(
-          q.options.find((o) => o.option === "C")?.textAnswer ?? "",
-        ),
-      },
-      D: {
-        text: latexTextToTiptapHtml(
-          q.options.find((o) => o.option === "D")?.textAnswer ?? "",
-        ),
-      },
-    },
-    correctAnswer:
-      (q.options.find((o) => o.isCorrect)?.option as ChoiceKey) ?? "A",
-    pembahasan: latexTextToTiptapHtml(q.pembahasan),
+function buildPayload(questions: IQuestionDraft[], isUpsert: boolean) {
+  return questions.map((question, index) => ({
+    ...(isUpsert && !question.id.startsWith("q-") ? { id: question.id } : {}),
+    questionNumber: index + 1,
+    questionType: "MULTIPLE_CHOICE" as const,
+    textQuestion:
+      tiptapHtmlToLatexHtml(question.prompt) || `Soal ${index + 1}`,
+    options: question.options.map((option) => ({
+      ...(isUpsert && option.id ? { id: option.id } : {}),
+      textAnswer: tiptapHtmlToLatexHtml(option.text) || "-",
+      isCorrect: option.isCorrect,
+    })),
   }));
 }
+
+
+type DiagnosticDraftStatus = "complete" | "incomplete" | "empty";
+
+function getDiagnosticDraftStatus(
+  question: IQuestionDraft,
+): DiagnosticDraftStatus {
+  const hasPrompt = Boolean(tiptapHtmlToLatexHtml(question.prompt).trim());
+  const hasAnyContent =
+    hasPrompt ||
+    question.options.some((option) =>
+      Boolean(tiptapHtmlToLatexHtml(option.text).trim()),
+    ) ||
+    question.statements.some((statement) =>
+      Boolean(tiptapHtmlToLatexHtml(statement.text).trim()),
+    );
+
+  if (!hasAnyContent) return "empty";
+  if (!hasPrompt) return "incomplete";
+
+  if (question.questionType === "COMPLEX_TRUE_FALSE") {
+    return question.statements.length >= 1 &&
+      question.statements.every((statement) =>
+        Boolean(tiptapHtmlToLatexHtml(statement.text).trim()),
+      )
+      ? "complete"
+      : "incomplete";
+  }
+
+  const correctCount = question.options.filter(
+    (option) => option.isCorrect,
+  ).length;
+  const optionsValid =
+    question.options.length >= 2 &&
+    question.options.every((option) =>
+      Boolean(tiptapHtmlToLatexHtml(option.text).trim()),
+    );
+  const keyValid =
+    question.questionType === "MULTIPLE_CHOICE"
+      ? correctCount === 1
+      : correctCount >= 1;
+
+  return optionsValid && keyValid ? "complete" : "incomplete";
+}
+
+const DIAGNOSTIC_STATUS_LABEL: Record<DiagnosticDraftStatus, string> = {
+  complete: "Terisi lengkap",
+  incomplete: "Belum lengkap",
+  empty: "Belum diisi",
+};
+
+const DIAGNOSTIC_STATUS_DOT: Record<DiagnosticDraftStatus, string> = {
+  complete: "bg-emerald-500",
+  incomplete: "bg-amber-500",
+  empty: "bg-[#9CA3AF]",
+};
 
 interface IProps {
   editId?: string;
@@ -166,7 +201,8 @@ export default function TeacherCreateDiagnosticContent({
   editId,
   role = "teacher",
 }: IProps) {
-  const basePath = role === "admin" ? "/admin/dashboard" : "/teacher/dashboard";
+  const basePath =
+    role === "admin" ? "/admin/dashboard" : "/teacher/dashboard";
   const router = useRouter();
   const isEditing = Boolean(editId);
 
@@ -174,274 +210,440 @@ export default function TeacherCreateDiagnosticContent({
     useGsDiagnosticTestById(editId ?? "");
   const createMutation = useGsCreateDiagnosticTest();
   const updateMutation = useGsUpdateDiagnosticTest();
-  const assignDiagnosticTestMutation = useGsAssignDiagnosticTestToTeacher();
-  const uploadMutation = useGsUploadFile();
-  const deleteMutation = useGsDeleteFile();
+  const assignMutation = useGsAssignDiagnosticTestToTeacher();
+  const { onImageUpload, onImageDelete, deleteImage, isUploadingImage } =
+    useRichTextUpload();
 
   const [testTitle, setTestTitle] = useState("");
   const [durationMinutes, setDurationMinutes] = useState("60");
-  const [kkm, setKkm] = useState<number>(75);
+  const [kkm, setKkm] = useState(75);
   const [description, setDescription] = useState("");
   const [questions, setQuestions] = useState<IQuestionDraft[]>(() => [
-    createEmptyQuestion(1),
+    createQuestion(),
   ]);
-  const [openQuestionIds, setOpenQuestionIds] = useState<string[]>([]);
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
+  const [questionsDirty, setQuestionsDirty] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [serverErrors, setServerErrors] =
+    useState<ParsedFlexibleValidationErrors | null>(null);
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
 
-  const [teacherId, setTeacherId] = useState<string>("");
-  const [teacherName, setTeacherName] = useState<string>("");
-  const [debounceQuery, setDebounceQuery] = useState<string>("");
+  const [teacherId, setTeacherId] = useState("");
+  const [teacherName, setTeacherName] = useState("");
+  const [debounceQuery, setDebounceQuery] = useState("");
 
-  // ── HIT ENDPOINT API SEARCH USER ──
   const { data: teachers, isPending } = useSearchUser({
     role: "teacher",
-    limit: 5, // Diperbesar agar cakupan pencarian awal lebih aman
+    limit: 5,
     search: debounceQuery,
   });
 
-  const teacherOptions = useMemo(() => {
-    if (!teachers?.users) return [];
-    return teachers.users.map((user) => ({
-      value: user.profileId,
-      label: `${user.fullName} (${user.schoolName ?? "Tanpa Sekolah"})`,
-    }));
-  }, [teachers]);
+  const teacherOptions = useMemo(
+    () =>
+      teachers?.users?.map((user) => ({
+        value: user.profileId,
+        label: `${user.fullName} (${user.schoolName ?? "Tanpa Sekolah"})`,
+      })) ?? [],
+    [teachers],
+  );
 
-  // ── SINKRONISASI DATA UTAMA SAAT PROSES EDIT (HYDRATION) ──
-  if (isEditing && existingTest && !hydrated) {
+  useEffect(() => {
+    if (!isEditing || !existingTest || hydrated) return;
     setTestTitle(existingTest.testName);
     setDurationMinutes(String(existingTest.durationMinutes));
     setKkm(existingTest.passingScore);
     setDescription(existingTest.description ?? "");
-
-    const initialQuestions = prefillQuestions(existingTest);
-    setQuestions(initialQuestions);
-    setOpenQuestionIds(initialQuestions.map((q) => q.id));
+    const initial = prefillQuestions(existingTest);
+    setQuestions(initial);
     setTeacherId(existingTest.teacherId);
-
-    // PERBAIKAN: Jika ada data nama guru dari response detail, langsung pasang ke input & query bypass
-    if ((existingTest as any).teacherName) {
-      setTeacherName((existingTest as any).teacherName);
-      setDebounceQuery((existingTest as any).teacherName);
+    if (existingTest.teacherName) {
+      setTeacherName(existingTest.teacherName);
+      setDebounceQuery(existingTest.teacherName);
     }
-
+    setQuestionsDirty(false);
     setHydrated(true);
-  }
+  }, [existingTest, hydrated, isEditing]);
 
-  // PERBAIKAN CADANGAN: Jika backend tidak melempar properti teacherName di tingkat atas,
-  // kita cari manual namanya dari list options begitu data API 'teachers' berhasil termuat.
   useEffect(() => {
-    if (isEditing && teacherId && teachers?.users && !teacherName) {
-      const currentTeacher = teachers.users.find(
-        (u) => u.profileId === teacherId,
-      );
-      if (currentTeacher) {
-        setTeacherName(currentTeacher.fullName);
-        setDebounceQuery(currentTeacher.fullName);
-      }
-    }
-  }, [isEditing, teacherId, teachers, teacherName]);
-
-  // Debounce input pencarian nama guru
-  useEffect(() => {
-    // Jika kolom diisi akibat proses hidrasi awal, potong alur debounce agar instant
-    if (
-      isEditing &&
-      existingTest &&
-      teacherName === (existingTest as any).teacherName
-    ) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setDebounceQuery(teacherName);
-    }, 600);
-
-    return () => clearTimeout(timer);
-  }, [teacherName, isEditing, existingTest]);
-
-  /* ── question helpers ── */
-  const addQuestion = () => {
-    const q = createEmptyQuestion(questions.length + 1);
-    setQuestions((prev) => [...prev, q]);
-    setOpenQuestionIds((o) => [...o, q.id]);
-  };
-
-  const removeQuestion = (qId: string) => {
-    const targetQ = questions.find((q) => q.id === qId);
-    if (targetQ) {
-      const urlsToDelete: string[] = [];
-      const imageRegex = /https?:\/\/[^\s"'>]+\/uploads\/images\/[^\s"'>]+/g;
-      const extractUrls = (html: string) => {
-        const matches = html.match(imageRegex);
-        if (matches) urlsToDelete.push(...matches);
-      };
-
-      extractUrls(targetQ.prompt);
-      extractUrls(targetQ.pembahasan);
-      CHOICE_KEYS.forEach((key) => {
-        extractUrls(targetQ.options[key].text);
-      });
-
-      urlsToDelete.forEach(async (url) => {
-        try {
-          await deleteMutation.mutateAsync(url);
-        } catch (e) { }
-      });
-    }
-
-    setQuestions((prev) => {
-      const next = prev.filter((q) => q.id !== qId);
-      setOpenQuestionIds((o) => o.filter((x) => x !== qId));
-      if (next.length === 0) {
-        const fallback = createEmptyQuestion(1);
-        setOpenQuestionIds((o) => [...o, fallback.id]);
-        return [fallback];
-      }
-      return next;
-    });
-  };
-
-  const toggleQuestion = (id: string) =>
-    setOpenQuestionIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    if (!isEditing || !teacherId || !teachers?.users || teacherName) return;
+    const current = teachers.users.find(
+      (user) => user.profileId === teacherId,
     );
+    if (current) {
+      setTeacherName(current.fullName);
+      setDebounceQuery(current.fullName);
+    }
+  }, [isEditing, teacherId, teacherName, teachers]);
+
+  useEffect(() => {
+    if (isEditing && teacherName === existingTest?.teacherName) return;
+    const timer = window.setTimeout(() => setDebounceQuery(teacherName), 600);
+    return () => window.clearTimeout(timer);
+  }, [existingTest?.teacherName, isEditing, teacherName]);
 
   const updateQuestion = (
-    qId: string,
-    updater: (q: IQuestionDraft) => IQuestionDraft,
-  ) => setQuestions((prev) => prev.map((q) => (q.id === qId ? updater(q) : q)));
+    id: string,
+    updater: (question: IQuestionDraft) => IQuestionDraft,
+  ) => {
+    setQuestions((current) =>
+      current.map((question) =>
+        question.id === id ? updater(question) : question,
+      ),
+    );
+    setQuestionsDirty(true);
+    setServerErrors(null);
+  };
 
-  /* ── build payload ── */
-  const buildPayload = (isUpsert: boolean) =>
-    questions.map((q, qi) => {
+  const updateOption = (
+    questionId: string,
+    optionKey: string,
+    patch: Partial<IOptionDraft>,
+  ) => {
+    updateQuestion(questionId, (question) => ({
+      ...question,
+      options: question.options.map((option) =>
+        option.key === optionKey ? { ...option, ...patch } : option,
+      ),
+    }));
+  };
+
+  const toggleCorrect = (questionId: string, optionKey: string) => {
+    updateQuestion(questionId, (question) => {
+      if (question.questionType === "MCMA") {
+        return {
+          ...question,
+          options: question.options.map((option) =>
+            option.key === optionKey
+              ? { ...option, isCorrect: !option.isCorrect }
+              : option,
+          ),
+        };
+      }
       return {
-        ...(isUpsert && q.id && !q.id.startsWith("q-") ? { id: q.id } : {}),
-        questionNumber: qi + 1,
-        textQuestion: tiptapHtmlToLatexHtml(q.prompt) || `Soal ${qi + 1}`,
-        pembahasan:
-          tiptapHtmlToLatexHtml(q.pembahasan) || `Pembahasan soal ${qi + 1}`,
-        discussion: {
-          textDiscussion:
-            tiptapHtmlToLatexHtml(q.pembahasan) || `Pembahasan soal ${qi + 1}`,
-        },
-        options: CHOICE_KEYS.map((key) => {
-          return {
-            ...(isUpsert && (q.options[key] as any).id
-              ? { id: (q.options[key] as any).id }
-              : {}),
-            option: key,
-            textAnswer:
-              tiptapHtmlToLatexHtml(q.options[key].text) || `Jawaban ${key}`,
-            isCorrect: q.correctAnswer === key,
-          };
-        }),
+        ...question,
+        options: question.options.map((option) => ({
+          ...option,
+          isCorrect: option.key === optionKey,
+        })),
       };
     });
+  };
 
-  /* ── submit ── */
-  const handleSave = () => {
-    if (!testTitle.trim()) {
-      showToast.error("Judul tes tidak boleh kosong");
-      return;
+  const addOption = (questionId: string) => {
+    updateQuestion(questionId, (question) => ({
+      ...question,
+      options: [...question.options, createOption()],
+    }));
+  };
+
+  const removeOption = (questionId: string, optionKey: string) => {
+    updateQuestion(questionId, (question) => {
+      if (question.options.length <= 2) {
+        showToast.warning("Minimal 2 opsi jawaban.");
+        return question;
+      }
+      return {
+        ...question,
+        options: question.options.filter(
+          (option) => option.key !== optionKey,
+        ),
+      };
+    });
+  };
+
+
+  const addStatement = (questionId: string) => {
+    updateQuestion(questionId, (question) => ({
+      ...question,
+      statements: [...question.statements, createStatement()],
+    }));
+  };
+
+  const updateStatement = (
+    questionId: string,
+    statementKey: string,
+    patch: Partial<IStatementDraft>,
+  ) => {
+    updateQuestion(questionId, (question) => ({
+      ...question,
+      statements: question.statements.map((statement) =>
+        statement.key === statementKey
+          ? { ...statement, ...patch }
+          : statement,
+      ),
+    }));
+  };
+
+  const removeStatement = (questionId: string, statementKey: string) => {
+    updateQuestion(questionId, (question) => {
+      if (question.statements.length <= 1) {
+        showToast.warning("Minimal 1 pernyataan.");
+        return question;
+      }
+      return {
+        ...question,
+        statements: question.statements.filter(
+          (statement) => statement.key !== statementKey,
+        ),
+      };
+    });
+  };
+
+  const addQuestion = () => {
+    const question = createQuestion();
+    setQuestions((current) => [...current, question]);
+    setActiveQuestionIndex(questions.length);
+    setQuestionsDirty(true);
+  };
+
+  const removeQuestion = (id: string) => {
+    const target = questions.find((question) => question.id === id);
+    if (target) {
+      const urls: string[] = [];
+      const imageRegex = /https?:\/\/[^\s"'>]+\/uploads\/images\/[^\s"'>]+/g;
+      const collect = (html: string) => {
+        const matches = html.match(imageRegex);
+        if (matches) urls.push(...matches);
+      };
+      collect(target.prompt);
+      target.options.forEach((option) => collect(option.text));
+      target.statements.forEach((statement) => collect(statement.text));
+      urls.forEach((url) => {
+        void deleteImage(url).catch(() => undefined);
+      });
+    }
+    const removeIndex = questions.findIndex((question) => question.id === id);
+    setQuestions((current) => {
+      const next = current.filter((question) => question.id !== id);
+      return next.length > 0 ? next : [createQuestion()];
+    });
+    setActiveQuestionIndex((current) => {
+      if (removeIndex < 0) return current;
+      if (removeIndex < current) return current - 1;
+      return Math.min(current, Math.max(questions.length - 2, 0));
+    });
+    setQuestionsDirty(true);
+  };
+
+  const validate = () => {
+    if (testTitle.trim().length < 3 || testTitle.trim().length > 255) {
+      showToast.error("Judul tes harus 3–255 karakter.");
+      return false;
+    }
+    if (description.length > 2000) {
+      showToast.error("Deskripsi maksimal 2000 karakter.");
+      return false;
+    }
+    if (Number(durationMinutes) < 1) {
+      showToast.error("Durasi minimal 1 menit.");
+      return false;
+    }
+    if (kkm < 0 || kkm > 100) {
+      showToast.error("KKM harus 0–100.");
+      return false;
     }
     if (role === "admin" && !teacherId) {
-      showToast.error("Silakan pilih guru pengampu terlebih dahulu");
-      return;
+      showToast.error("Silakan pilih guru pengampu terlebih dahulu.");
+      return false;
     }
-    for (let qi = 0; qi < questions.length; qi++) {
-      const q = questions[qi];
-      const label = `Soal ${qi + 1}`;
-      if (!tiptapHtmlToLatexHtml(q.prompt).trim()) {
-        showToast.error(`${label}: Pertanyaan tidak boleh kosong`);
-        setOpenQuestionIds((prev) => [...new Set([...prev, q.id])]);
-        return;
+
+    for (let index = 0; index < questions.length; index++) {
+      const question = questions[index];
+      const label = `Soal ${index + 1}`;
+      if (!tiptapHtmlToLatexHtml(question.prompt).trim()) {
+        showToast.error(`${label}: pertanyaan wajib diisi.`);
+        setActiveQuestionIndex(index);
+        return false;
+      }
+      if (question.questionType === "COMPLEX_TRUE_FALSE") {
+        if (question.statements.length < 1) {
+          showToast.error(`${label}: minimal 1 pernyataan.`);
+          return false;
+        }
+        for (const statement of question.statements) {
+          if (!tiptapHtmlToLatexHtml(statement.text).trim()) {
+            showToast.error(`${label}: teks pernyataan wajib diisi.`);
+            setActiveQuestionIndex(index);
+            return false;
+          }
+        }
+        continue;
+      }
+      if (question.options.length < 2) {
+        showToast.error(`${label}: minimal 2 opsi jawaban.`);
+        return false;
+      }
+      if (question.options.some((option) => !tiptapHtmlToLatexHtml(option.text).trim())) {
+        showToast.error(`${label}: teks opsi wajib diisi.`);
+        setActiveQuestionIndex(index);
+        return false;
+      }
+      const correctCount = question.options.filter(
+        (option) => option.isCorrect,
+      ).length;
+      if (question.questionType === "MULTIPLE_CHOICE" && correctCount !== 1) {
+        showToast.error(`${label}: pilih tepat 1 jawaban benar.`);
+        return false;
+      }
+      if (question.questionType === "MCMA" && correctCount < 1) {
+        showToast.error(`${label}: pilih minimal 1 jawaban benar.`);
+        return false;
       }
     }
+    return true;
+  };
+
+  const handleMutationError = (error: Error) => {
+    if (error instanceof GsApiError && error.status === 409) {
+      setLockMessage(error.message);
+      return;
+    }
+    if (error instanceof GsApiError && error.status === 400) {
+      const fieldErrors = getGsFieldErrors(error.errors);
+      if (fieldErrors.length > 0) {
+        const parsed = parseFlexibleValidationErrors(fieldErrors);
+        setServerErrors(parsed);
+        const firstIndex = parsed.questionIndices[0] ?? 0;
+        setActiveQuestionIndex(firstIndex);
+        window.setTimeout(
+          () => scrollToFirstTkaError(parsed.firstErrorField),
+          50,
+        );
+      }
+    }
+    showToast.error(error.message || "Gagal menyimpan tes diagnostik.");
+  };
+
+  const buildQuestions = () => buildPayload(questions, isEditing);
+
+  const saveMetadataOnly = () => {
+    if (!editId) return;
+    updateMutation.mutate(
+      {
+        id: editId,
+        data: {
+          testName: testTitle,
+          description: description || null,
+          passingScore: kkm,
+        },
+      },
+      {
+        onSuccess: () => {
+          setLockMessage(null);
+          showToast.success("Metadata tes diagnostik berhasil disimpan.");
+          router.push(`${basePath}/manage-diagnostics`);
+        },
+        onError: (error) => showToast.error(error.message),
+      },
+    );
+  };
+
+  const handleSave = () => {
+    if (!validate()) return;
+    setServerErrors(null);
 
     if (isEditing && editId) {
-      const initialTeacherId = existingTest?.teacherId ?? "";
-      const shouldAssignTeacher = role === "admin" && teacherId && teacherId !== initialTeacherId;
-
+      const shouldAssignTeacher =
+        role === "admin" &&
+        teacherId &&
+        teacherId !== existingTest?.teacherId;
+      const duration = Number(durationMinutes) || 60;
       updateMutation.mutate(
         {
           id: editId,
           data: {
             testName: testTitle,
             description: description || null,
-            durationMinutes: Number(durationMinutes) || 60,
             passingScore: kkm,
             teacherId: teacherId || undefined,
-            questions: buildPayload(true),
+            ...(duration !== existingTest?.durationMinutes
+              ? { durationMinutes: duration }
+              : {}),
+            ...(questionsDirty ? { questions: buildQuestions() } : {}),
           },
         },
         {
           onSuccess: () => {
             if (shouldAssignTeacher) {
-              assignDiagnosticTestMutation.mutate(
-                { diagnosticTestId: editId, teacherId: teacherId },
+              assignMutation.mutate(
+                { diagnosticTestId: editId, teacherId },
                 {
                   onSuccess: () => {
-                    showToast.success("Tes diagnostik dan guru pengampu berhasil diperbarui");
+                    showToast.success("Tes diagnostik berhasil diperbarui.");
                     router.push(`${basePath}/manage-diagnostics`);
                   },
-                  onError: (err) => {
-                    showToast.error(err.message ?? "Tes diagnostik diperbarui, tetapi gagal mengubah guru pengampu");
+                  onError: (error) => {
+                    showToast.error(
+                      error.message ??
+                        "Tes diperbarui, tetapi gagal mengubah guru pengampu.",
+                    );
                     router.push(`${basePath}/manage-diagnostics`);
                   },
-                }
+                },
               );
-            } else {
-              showToast.success("Tes diagnostik berhasil diperbarui");
-              router.push(`${basePath}/manage-diagnostics`);
+              return;
             }
+            showToast.success("Tes diagnostik berhasil diperbarui.");
+            router.push(`${basePath}/manage-diagnostics`);
           },
-          onError: () => showToast.error("Gagal memperbarui tes diagnostik"),
+          onError: handleMutationError,
         },
       );
-    } else {
-      createMutation.mutate(
-        {
-          testName: testTitle,
-          description: description || null,
-          durationMinutes: Number(durationMinutes) || 60,
-          passingScore: kkm,
-          teacherId: teacherId || undefined,
-          questions: buildPayload(false),
-        },
-        {
-          onSuccess: (data) => {
-            showToast.success("Tes diagnostik berhasil dibuat");
-            const id = (data as GsDiagnosticTest).id;
-            router.push(
-              id
-                ? `${basePath}/manage-diagnostics/${id}`
-                : `${basePath}/manage-diagnostics`,
-            );
-          },
-          onError: () => showToast.error("Gagal membuat tes diagnostik"),
-        },
-      );
+      return;
     }
+
+    createMutation.mutate(
+      {
+        testName: testTitle,
+        description: description || null,
+        durationMinutes: Number(durationMinutes) || 60,
+        passingScore: kkm,
+        teacherId: teacherId || undefined,
+        questions: buildQuestions(),
+      },
+      {
+        onSuccess: (data) => {
+          showToast.success("Tes diagnostik berhasil dibuat.");
+          router.push(
+            data?.id
+              ? `${basePath}/manage-diagnostics/${data.id}`
+              : `${basePath}/manage-diagnostics`,
+          );
+        },
+        onError: handleMutationError,
+      },
+    );
   };
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
-  if (isEditing && loadingExisting)
+  if (isEditing && loadingExisting) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center text-sm text-[#9CA3AF]">
         Memuat data…
       </div>
     );
+  }
+
+  const serverQuestionErrors = questions.map((_, index) =>
+    serverErrors ? getFlexibleQuestionErrors(serverErrors, index) : null,
+  );
+  const safeActiveIndex = Math.min(
+    activeQuestionIndex,
+    Math.max(questions.length - 1, 0),
+  );
+  const goToQuestion = (nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= questions.length) return;
+    setActiveQuestionIndex(nextIndex);
+  };
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 pb-16">
-      {/* Header */}
+    <div className="w-full space-y-6 pb-16">
       <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={() => router.push(`${basePath}/manage-diagnostics`)}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-lottie-teal/10 bg-white text-lottie-teal hover:bg-lottie-teal/5 transition cursor-pointer"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-lottie-teal/10 bg-white text-lottie-teal transition hover:bg-lottie-teal/5"
           aria-label="Kembali"
         >
           <ChevronLeftIcon className="h-5 w-5" />
@@ -451,14 +653,11 @@ export default function TeacherCreateDiagnosticContent({
             {isEditing ? "Edit Tes Diagnostik" : "Buat Tes Diagnostik Baru"}
           </h1>
           <p className="text-sm text-[#9CA3AF]">
-            {isEditing
-              ? "Ubah informasi dan soal tes diagnostik"
-              : "Isi informasi dan tambahkan soal tes diagnostik"}
+            Mendukung Pilihan Ganda, MCMA, dan Benar/Salah Kompleks.
           </p>
         </div>
       </div>
 
-      {/* Info Tes */}
       <section className="space-y-4 getmath-card px-6 py-5">
         <p className="text-sm font-semibold text-[#374151]">Informasi Tes</p>
         <div className="space-y-1.5">
@@ -468,9 +667,9 @@ export default function TeacherCreateDiagnosticContent({
           <input
             type="text"
             value={testTitle}
-            onChange={(e) => setTestTitle(e.target.value)}
+            onChange={(event) => setTestTitle(event.target.value)}
             placeholder="Judul tes diagnostik"
-            className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+            className={inputClass}
           />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -482,8 +681,8 @@ export default function TeacherCreateDiagnosticContent({
               type="number"
               min={1}
               value={durationMinutes}
-              onChange={(e) => setDurationMinutes(e.target.value)}
-              className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+              onChange={(event) => setDurationMinutes(event.target.value)}
+              className={inputClass}
             />
           </div>
           <div className="space-y-1.5">
@@ -495,8 +694,8 @@ export default function TeacherCreateDiagnosticContent({
               min={0}
               max={100}
               value={kkm}
-              onChange={(e) => setKkm(Number(e.target.value))}
-              className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+              onChange={(event) => setKkm(Number(event.target.value))}
+              className={inputClass}
             />
           </div>
         </div>
@@ -506,125 +705,318 @@ export default function TeacherCreateDiagnosticContent({
           </label>
           <textarea
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Deskripsi tes diagnostik"
+            onChange={(event) => setDescription(event.target.value)}
             rows={2}
-            className="w-full resize-none rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+            className={cn(inputClass, "resize-none")}
+            placeholder="Deskripsi tes diagnostik"
           />
         </div>
-
-        {/* Input Guru (Hanya Admin) */}
         {role === "admin" && (
-          <div className="space-y-1.5">
-            <SearchableInput
-              label="Guru (Pembuat Tes)"
-              placeholder="Cari guru..."
-              value={teacherName}
-              onChange={(label, option) => {
-                setTeacherName(label);
-                if (option?.value) {
-                  setTeacherId(option.value);
-                } else {
-                  setTeacherId("");
-                }
-              }}
-              options={teacherOptions}
-              isLoading={isPending}
-              required
-            />
-          </div>
+          <SearchableInput
+            label="Guru (Pembuat Tes)"
+            placeholder="Cari guru..."
+            value={teacherName}
+            onChange={(label, option) => {
+              setTeacherName(label);
+              setTeacherId(option?.value ?? "");
+            }}
+            options={teacherOptions}
+            isLoading={isPending}
+            required
+          />
         )}
       </section>
 
-      {/* Soal Tes */}
-      <section className="overflow-hidden getmath-card">
-        <div className="flex items-center gap-3 border-b border-[#E5E7EB] px-5 py-4 bg-lottie-teal/5">
-          <h2 className="text-sm font-semibold text-lottie-midnight">Daftar Soal</h2>
-          <span className="rounded-full bg-lottie-teal/10 px-2.5 py-0.5 text-xs font-semibold text-lottie-teal">
-            {questions.length} Soal
-          </span>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">
+              Bank Soal
+            </h2>
+            <p className="text-sm text-[#9CA3AF]">
+              {questions.length} soal · satu soal ditampilkan per halaman
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addQuestion}
+            className="inline-flex items-center gap-2 rounded-xl bg-lottie-teal px-4 py-2 text-sm font-semibold text-white"
+          >
+            <PlusIcon className="h-4 w-4" /> Tambah Soal
+          </button>
         </div>
 
-        <div className="space-y-3 p-4">
-          {questions.map((question, qi) => {
-            const isOpen = openQuestionIds.includes(question.id);
-            const preview = tiptapHtmlToLatexHtml(question.prompt);
-            return (
-              <div
-                key={question.id}
-                className="overflow-hidden rounded-2xl border border-[#E5E7EB]"
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleQuestion(question.id)}
-                  className="flex w-full justify-between items-center gap-3 bg-[#F9FAFB] px-4 py-3 text-left"
+        <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <aside className="getmath-card h-fit space-y-3 p-4 lg:sticky lg:top-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-[#111827]">
+                Navigasi Soal
+              </p>
+              <span className="text-xs text-[#9CA3AF]">
+                {questions.length} soal
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-6 gap-2 sm:grid-cols-8 lg:grid-cols-4"
+              role="group"
+              aria-label="Navigasi soal"
+            >
+              {questions.map((question, questionIndex) => {
+                const status = getDiagnosticDraftStatus(question);
+                const isActive = questionIndex === safeActiveIndex;
+                const hasErrors =
+                  (serverErrors?.byQuestionIndex[questionIndex]?.length ?? 0) >
+                  0;
+                return (
+                  <button
+                    key={question.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    title={`Soal ${questionIndex + 1} - ${
+                      hasErrors ? "Perlu diperbaiki" : DIAGNOSTIC_STATUS_LABEL[status]
+                    }`}
+                    onClick={() => goToQuestion(questionIndex)}
+                    className={cn(
+                      "flex h-10 items-center justify-center rounded-xl border text-sm font-semibold transition",
+                      isActive
+                        ? "border-lottie-teal bg-lottie-teal text-white shadow-sm"
+                        : hasErrors
+                          ? "border-rose-300 bg-rose-50 text-rose-700"
+                          : status === "complete"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : status === "incomplete"
+                              ? "border-amber-200 bg-amber-50 text-amber-700"
+                              : "border-[#E5E7EB] bg-white text-[#9CA3AF]",
+                    )}
+                  >
+                    {questionIndex + 1}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="space-y-1.5 border-t border-[#E5E7EB] pt-3">
+              {(["complete", "incomplete", "empty"] as DiagnosticDraftStatus[]).map(
+                (status) => (
+                  <p key={status} className="flex items-center gap-2 text-xs text-[#6B7280]">
+                    <span className={cn("h-2 w-2 rounded-full", DIAGNOSTIC_STATUS_DOT[status])} />
+                    {DIAGNOSTIC_STATUS_LABEL[status]}
+                  </p>
+                ),
+              )}
+            </div>
+          </aside>
+
+          <div className="space-y-3">
+            {questions.map((question, questionIndex) => {
+              if (questionIndex !== safeActiveIndex) return null;
+              const errors = serverQuestionErrors[questionIndex];
+              const serverErrorCount =
+                serverErrors?.byQuestionIndex[questionIndex]?.length ?? 0;
+              const status = getDiagnosticDraftStatus(question);
+
+              return (
+                <article
+                  key={question.id}
+                  data-error-question={questionIndex}
+                  className={cn(
+                    "getmath-card space-y-4 p-5",
+                    serverErrorCount > 0 && "border-rose-300",
+                  )}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
-                      {qi + 1}
-                    </span>
-                    <div className="max-w-md truncate text-sm">
-                      <MathText text={preview || `Soal ${qi + 1}`} />
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
+                        {questionIndex + 1}
+                      </span>
+                      <div>
+                        <p className="text-sm font-semibold text-[#111827]">
+                          Soal {questionIndex + 1} dari {questions.length}
+                        </p>
+                        <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#4B5563]">
+                          <span className={cn("h-1.5 w-1.5 rounded-full", DIAGNOSTIC_STATUS_DOT[status])} />
+                          {serverErrorCount > 0
+                            ? `${serverErrorCount} error`
+                            : DIAGNOSTIC_STATUS_LABEL[status]}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => removeQuestion(question.id)}
+                        disabled={questions.length <= 1}
+                        className="inline-flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm font-semibold text-[#DC2626] disabled:opacity-40"
+                      >
+                        <TrashIcon className="h-4 w-4" /> Hapus
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 rounded-full border border-lottie-teal/20 bg-lottie-teal/5 px-3 py-1 text-xs font-semibold text-lottie-teal">
-                      Benar: {question.correctAnswer}
-                    </span>
-                    <ChevronLeftIcon
-                      className={cn(
-                        "h-5 w-5 shrink-0 text-[#6B7280] transition-transform",
-                        isOpen ? "-rotate-90" : "rotate-90",
-                      )}
-                    />
-                  </div>
-                </button>
 
-                {isOpen && (
-                  <div className="space-y-5 border-t border-[#E5E7EB] p-4">
-                    <div className="space-y-1.5">
+                  {serverErrorCount > 0 && errors?.general ? (
+                    <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                      {errors.general}
+                    </p>
+                  ) : null}
+                  {errors?.correctAnswer ? (
+                    <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                      {errors.correctAnswer}
+                    </p>
+                  ) : null}
+
+                    <div
+                      className="space-y-1.5"
+                      data-error-field={`questions[${questionIndex}].textQuestion`}
+                    >
                       <label className="block text-sm font-semibold text-[#4B5563]">
                         Pertanyaan <span className="text-[#EF4444]">*</span>
                       </label>
                       <MathEditor
                         value={question.prompt}
-                        onChange={(v) =>
-                          updateQuestion(question.id, (q) => ({
-                            ...q,
-                            prompt: v,
+                        onChange={(value) =>
+                          updateQuestion(question.id, (current) => ({
+                            ...current,
+                            prompt: value,
                           }))
                         }
                         placeholder="Masukkan teks soal…"
-                        isUploadingImage={uploadMutation.isPending}
-                        onImageUpload={async (file) => {
-                          const formData = new FormData();
-                          formData.append("file", file);
-                          const res =
-                            await uploadMutation.mutateAsync(formData);
-                          showToast.success("Gambar berhasil diunggah");
-                          return res.url;
-                        }}
-                        onImageDelete={async (url) => {
-                          try {
-                            await deleteMutation.mutateAsync(url);
-                          } catch { }
-                        }}
+                        isUploadingImage={isUploadingImage}
+                        onImageUpload={onImageUpload}
+                        onImageDelete={onImageDelete}
                       />
+                      {errors?.textQuestion ? (
+                        <p className="text-xs font-medium text-rose-600">
+                          {errors.textQuestion}
+                        </p>
+                      ) : null}
                     </div>
 
-                    <div className="space-y-2">
-                      <p className="text-sm font-semibold text-[#4B5563]">
-                        Pilihan Jawaban (A – D)
-                      </p>
-                      <div className="space-y-2">
-                        {CHOICE_KEYS.map((key) => {
-                          const isCorrect = question.correctAnswer === key;
+                    {question.questionType === "COMPLEX_TRUE_FALSE" ? (
+                      <div
+                        className="space-y-2"
+                        data-error-field={`questions[${questionIndex}].statements`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-[#4B5563]">
+                            Pernyataan Benar/Salah
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => addStatement(question.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-lottie-teal/20 bg-lottie-teal/5 px-3 py-1.5 text-xs font-semibold text-lottie-teal"
+                          >
+                            <PlusIcon className="h-3.5 w-3.5" /> Tambah
+                          </button>
+                        </div>
+                        {question.statements.map((statement, statementIndex) => {
+                          const statementError = errors?.statements[statementIndex];
                           return (
                             <div
-                              key={key}
+                              key={statement.key}
+                              data-error-field={`questions[${questionIndex}].statements[${statementIndex}].statementText`}
+                              className="space-y-2 rounded-2xl border border-[#E5E7EB] p-3"
+                            >
+                              <div className="flex items-start gap-2">
+                                <span className="mt-2 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-semibold text-[#475569]">
+                                  P{statementIndex + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <MathEditor
+                                    value={statement.text}
+                                    onChange={(value) =>
+                                      updateStatement(question.id, statement.key, {
+                                        text: value,
+                                      })
+                                    }
+                                    placeholder={`Pernyataan ${statementIndex + 1}…`}
+                                    isUploadingImage={isUploadingImage}
+                                    onImageUpload={onImageUpload}
+                                    onImageDelete={onImageDelete}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    removeStatement(question.id, statement.key)
+                                  }
+                                  disabled={question.statements.length <= 1}
+                                  className="mt-2 text-rose-500 disabled:cursor-not-allowed disabled:opacity-30"
+                                  aria-label="Hapus pernyataan"
+                                >
+                                  <TrashIcon className="h-4 w-4" />
+                                </button>
+                              </div>
+                              <div
+                                className="flex flex-wrap items-center gap-2"
+                                data-error-field={`questions[${questionIndex}].statements[${statementIndex}].isTrue`}
+                              >
+                                <span className="text-xs text-[#6B7280]">
+                                  Kunci:
+                                </span>
+                                {[true, false].map((value) => (
+                                  <button
+                                    key={String(value)}
+                                    type="button"
+                                    onClick={() =>
+                                      updateStatement(question.id, statement.key, {
+                                        isTrue: value,
+                                      })
+                                    }
+                                    className={cn(
+                                      "rounded-lg border px-3 py-1 text-xs font-semibold",
+                                      statement.isTrue === value
+                                        ? "border-lottie-teal bg-lottie-teal text-white"
+                                        : "border-[#D1D5DB] bg-white text-[#4B5563]",
+                                    )}
+                                  >
+                                    {value ? "Benar" : "Salah"}
+                                  </button>
+                                ))}
+                              </div>
+                              {statementError?.text ? (
+                                <p className="text-xs font-medium text-rose-600">
+                                  {statementError.text}
+                                </p>
+                              ) : null}
+                              {statementError?.answer ? (
+                                <p className="text-xs font-medium text-rose-600">
+                                  {statementError.answer}
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                        {errors?.general ? (
+                          <p className="text-xs font-medium text-rose-600">
+                            {errors.general}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div
+                        className="space-y-2"
+                        data-error-field={`questions[${questionIndex}].options`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-[#4B5563]">
+                            Pilihan Jawaban (min. 2)
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => addOption(question.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-lottie-teal/20 bg-lottie-teal/5 px-3 py-1.5 text-xs font-semibold text-lottie-teal"
+                          >
+                            <PlusIcon className="h-3.5 w-3.5" /> Tambah opsi
+                          </button>
+                        </div>
+                        {question.options.map((option, optionIndex) => {
+                          const optionError = errors?.options[optionIndex];
+                          return (
+                            <div
+                              key={option.key}
+                              data-error-field={`questions[${questionIndex}].options[${optionIndex}].textAnswer`}
                               className={cn(
-                                "flex items-start gap-3 rounded-2xl border p-3 transition-colors",
-                                isCorrect
+                                "flex items-start gap-3 rounded-2xl border p-3",
+                                option.isCorrect
                                   ? "border-lottie-teal bg-lottie-teal/5"
                                   : "border-[#E5E7EB] bg-white",
                               )}
@@ -632,90 +1024,104 @@ export default function TeacherCreateDiagnosticContent({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateQuestion(question.id, (q) => ({
-                                    ...q,
-                                    correctAnswer: key,
-                                  }))
+                                  toggleCorrect(question.id, option.key)
                                 }
                                 className={cn(
-                                  "mt-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-sm font-bold transition",
-                                  isCorrect
+                                  "mt-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold",
+                                  option.isCorrect
                                     ? "border-lottie-teal bg-lottie-teal text-white"
-                                    : "border-[#D1D5DB] text-[#9CA3AF] hover:border-[#9CA3AF]",
+                                    : "border-[#D1D5DB] text-[#9CA3AF]",
                                 )}
+                                aria-label={`Tandai jawaban ${labelForOption(optionIndex)}`}
                               >
-                                {key}
+                                {option.isCorrect ? "✓" : labelForOption(optionIndex)}
                               </button>
                               <div className="min-w-0 flex-1">
+                                <div className="mb-1 text-xs font-semibold text-[#6B7280]">
+                                  Opsi {labelForOption(optionIndex)}
+                                </div>
                                 <MathEditor
-                                  value={question.options[key].text}
-                                  onChange={(v) =>
-                                    updateQuestion(question.id, (q) => ({
-                                      ...q,
-                                      options: {
-                                        ...q.options,
-                                        [key]: { ...q.options[key], text: v },
-                                      },
-                                    }))
+                                  value={option.text}
+                                  onChange={(value) =>
+                                    updateOption(question.id, option.key, {
+                                      text: value,
+                                    })
                                   }
-                                  placeholder={`Jawaban ${key}…`}
-                                  isUploadingImage={uploadMutation.isPending}
-                                  onImageUpload={async (file) => {
-                                    const formData = new FormData();
-                                    formData.append("file", file);
-                                    const res =
-                                      await uploadMutation.mutateAsync(
-                                        formData,
-                                      );
-                                    showToast.success(
-                                      "Gambar berhasil diunggah",
-                                    );
-                                    return res.url;
-                                  }}
-                                  onImageDelete={async (url) => {
-                                    try {
-                                      await deleteMutation.mutateAsync(url);
-                                    } catch { }
-                                  }}
+                                  placeholder={`Jawaban ${labelForOption(optionIndex)}…`}
+                                  isUploadingImage={isUploadingImage}
+                                  onImageUpload={onImageUpload}
+                                  onImageDelete={onImageDelete}
                                 />
+                                {optionError ? (
+                                  <p className="mt-1 text-xs font-medium text-rose-600">
+                                    {optionError}
+                                  </p>
+                                ) : null}
                               </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  removeOption(question.id, option.key)
+                                }
+                                disabled={question.options.length <= 2}
+                                className="mt-2 text-rose-500 disabled:cursor-not-allowed disabled:opacity-30"
+                                aria-label="Hapus opsi"
+                              >
+                                <TrashIcon className="h-4 w-4" />
+                              </button>
                             </div>
                           );
                         })}
+                        {errors?.general ? (
+                          <p className="text-xs font-medium text-rose-600">
+                            {errors.general}
+                          </p>
+                        ) : null}
                       </div>
-                    </div>
+                    )}
 
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => removeQuestion(question.id)}
-                        className="inline-flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm font-semibold text-[#DC2626] transition hover:bg-[#FEE2E2]"
-                      >
-                        <TrashIcon className="h-4 w-4" /> Hapus Soal
-                      </button>
-                    </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] pt-4">
+                    <button
+                      type="button"
+                      onClick={() => goToQuestion(questionIndex - 1)}
+                      disabled={questionIndex === 0}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                    >
+                      <ChevronLeftIcon className="h-4 w-4" /> Sebelumnya
+                    </button>
+                    <p className="text-xs font-medium text-[#9CA3AF]">
+                      Soal {questionIndex + 1} dari {questions.length}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => goToQuestion(questionIndex + 1)}
+                      disabled={questionIndex === questions.length - 1}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                    >
+                      Selanjutnya <ChevronLeftIcon className="h-4 w-4 rotate-180" />
+                    </button>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                </article>
+              );
+            })}
 
-          <button
-            type="button"
-            onClick={() => addQuestion()}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-lottie-teal/30 bg-lottie-teal/5 py-3 text-sm font-semibold text-lottie-teal transition hover:bg-lottie-teal/10 cursor-pointer"
-          >
-            <PlusIcon className="h-4 w-4" /> Tambah Soal
-          </button>
+            <button
+              type="button"
+              onClick={addQuestion}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-lottie-teal/40 px-6 py-3 text-sm font-semibold text-lottie-teal"
+            >
+              <PlusIcon className="h-5 w-5" /> Tambah Soal
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* Footer */}
       <div className="flex flex-wrap items-center justify-end gap-3 getmath-card px-6 py-4">
         <button
           type="button"
           onClick={() => router.push(`${basePath}/manage-diagnostics`)}
-          className="rounded-2xl px-8 py-2.5 text-sm font-semibold btn-secondary-subtle cursor-pointer"
+          className="rounded-2xl px-8 py-2.5 text-sm font-semibold btn-secondary-subtle"
         >
           Batal
         </button>
@@ -723,7 +1129,7 @@ export default function TeacherCreateDiagnosticContent({
           type="button"
           onClick={handleSave}
           disabled={isSaving}
-          className="rounded-2xl px-8 py-2.5 text-sm font-semibold bg-lottie-teal hover:bg-lottie-teal/90 duration-200 text-white font-semibold disabled:opacity-60 cursor-pointer"
+          className="rounded-2xl bg-lottie-teal px-8 py-2.5 text-sm font-semibold text-white transition hover:bg-lottie-teal/90 disabled:opacity-60"
         >
           {isSaving
             ? "Menyimpan…"
@@ -732,6 +1138,37 @@ export default function TeacherCreateDiagnosticContent({
               : "Simpan & Lihat Preview"}
         </button>
       </div>
+
+      <Modal
+        isOpen={Boolean(lockMessage)}
+        onClose={() => setLockMessage(null)}
+        title="Struktur Tes Terkunci"
+        size="sm"
+      >
+        <p className="text-sm leading-6 text-[#4B5563]">{lockMessage}</p>
+        <p className="mt-2 text-xs leading-5 text-[#6B7280]">
+          Soal dan durasi tidak dapat diubah karena sudah ada siswa yang
+          mengerjakan. Metadata seperti judul, deskripsi, dan KKM masih dapat
+          disimpan.
+        </p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setLockMessage(null)}
+            className="rounded-xl border border-[#E5E7EB] px-4 py-2 text-sm font-medium text-[#6B7280]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={saveMetadataOnly}
+            disabled={updateMutation.isPending}
+            className="rounded-xl bg-lottie-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            Simpan Metadata Saja
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

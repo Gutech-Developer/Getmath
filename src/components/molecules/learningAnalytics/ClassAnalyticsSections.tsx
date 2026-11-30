@@ -68,6 +68,28 @@ import type { ComponentType, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/libs/api";
+function saveBase64Download(data: {
+  base64: string;
+  contentType: string;
+  filename: string;
+}) {
+  const byteCharacters = atob(data.base64);
+  const byteNumbers = new Array(byteCharacters.length);
+  for (let index = 0; index < byteCharacters.length; index++) {
+    byteNumbers[index] = byteCharacters.charCodeAt(index);
+  }
+  const url = window.URL.createObjectURL(
+    new Blob([new Uint8Array(byteNumbers)], { type: data.contentType }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = data.filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.URL.revokeObjectURL(url);
+}
+
 import type {
   ClassAnalyticsViewType,
   IClassAnalyticsReportSummaryCard,
@@ -2465,12 +2487,7 @@ export function BaseNilaiTestSection({
 
     downloadAnalytics(courseSlug, {
       onSuccess: (data) => {
-        const link = document.createElement("a");
-        link.href = `data:${data.contentType};base64,${data.base64}`;
-        link.download = data.filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        saveBase64Download(data);
         showToast.success("Berhasil mendownload berkas analitik!");
       },
       onError: (error: any) => {
@@ -2486,12 +2503,7 @@ export function BaseNilaiTestSection({
     setDownloadingModuleId(moduleId);
     downloadModuleAnalytics(moduleId, {
       onSuccess: (data) => {
-        const link = document.createElement("a");
-        link.href = `data:${data.contentType};base64,${data.base64}`;
-        link.download = data.filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        saveBase64Download(data);
         showToast.success("Berhasil mendownload berkas analitik tes!");
         setDownloadingModuleId(null);
       },

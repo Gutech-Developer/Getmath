@@ -1,25 +1,41 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import ChevronLeftIcon from "@/components/atoms/icons/ChevronLeftIcon";
 import PlusIcon from "@/components/atoms/icons/PlusIcon";
 import TrashIcon from "@/components/atoms/icons/TrashIcon";
-import { cn } from "@/libs/utils";
-import { showToast } from "@/libs/toast";
-import { useState, useEffect, useMemo } from "react";
-import { useRouter } from "next/navigation";
-import {
-  useGsCreateRemedialTest,
-  useGsUpdateRemedialTest,
-  useGsRemedialTestById,
-  useGsUploadFile,
-  useGsDeleteFile,
-  useGsAssignRemedialTestToTeacher,
-} from "@/services";
+import { Modal } from "@/components/molecules/Modal";
 import SearchableInput from "@/components/atoms/SearchableInput";
-import type { GsRemedialTest, GsRemedialVariant } from "@/types/gs-remedial";
-import MathText from "../atoms/MathText";
+import { getGsFieldErrors, GsApiError } from "@/libs/api";
+import { showToast } from "@/libs/toast";
+import {
+  cn,
+  latexTextToTiptapHtml,
+  tiptapHtmlToLatexHtml,
+} from "@/libs/utils";
+import {
+  useGsAssignRemedialTestToTeacher,
+  useGsCreateRemedialTest,
+  useGsRemedialTestById,
+  useGsUpdateRemedialTest,
+  useRichTextUpload,
+} from "@/services";
 import { useSearchUser } from "@/services/hooks/useUser";
+import type {
+  GsRemedialTest,
+  GsRemedialVariant,
+} from "@/types/gs-remedial";
+import type { PackageLabel, QuestionType } from "@/types/flexibleOption";
+import { labelForOption } from "@/utils/flexibleOption";
+import {
+  getFlexibleQuestionErrorMessage,
+  getFlexibleVariantErrors,
+  parseFlexibleValidationErrors,
+  type ParsedFlexibleValidationErrors,
+} from "@/utils/flexibleOptionValidation";
+import { scrollToFirstTkaError } from "@/utils/tkaValidationErrors";
 
 const MathEditor = dynamic(() => import("@/components/atoms/MathEditor"), {
   ssr: false,
@@ -28,22 +44,29 @@ const MathEditor = dynamic(() => import("@/components/atoms/MathEditor"), {
   ),
 });
 
-type ChoiceKey = "A" | "B" | "C" | "D";
-const CHOICE_KEYS: ChoiceKey[] = ["A", "B", "C", "D"];
-
-type VariantLabel = "A" | "B" | "C";
+type VariantLabel = PackageLabel;
 const VARIANT_LABELS: VariantLabel[] = ["A", "B", "C"];
 
 interface IOptionDraft {
+  key: string;
   id?: string;
   text: string;
+  isCorrect: boolean;
+}
+
+interface IStatementDraft {
+  key: string;
+  id?: string;
+  text: string;
+  isTrue: boolean;
 }
 
 interface IVariantDraft {
   id?: string;
+  questionType: QuestionType;
   prompt: string;
-  options: Record<ChoiceKey, IOptionDraft>;
-  correctAnswer: ChoiceKey;
+  options: IOptionDraft[];
+  statements: IStatementDraft[];
   pembahasan: string;
   videoUrl: string;
 }
@@ -53,172 +76,172 @@ interface IRemedialQuestionDraft {
   variants: Record<VariantLabel, IVariantDraft>;
 }
 
-function createEmptyVariant(label: string): IVariantDraft {
+const inputClass =
+  "w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50";
+
+function draftKey(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function createOption(): IOptionDraft {
+  return { key: draftKey("o"), text: "", isCorrect: false };
+}
+
+function createStatement(): IStatementDraft {
+  return { key: draftKey("s"), text: "", isTrue: true };
+}
+
+function createVariant(): IVariantDraft {
   return {
+    questionType: "MULTIPLE_CHOICE",
     prompt: "",
-    options: {
-      A: { text: "" },
-      B: { text: "" },
-      C: { text: "" },
-      D: { text: "" },
-    },
-    correctAnswer: "A",
+    options: [createOption(), createOption()],
+    statements: [],
     pembahasan: "",
     videoUrl: "",
   };
 }
 
-function createEmptyQuestion(): IRemedialQuestionDraft {
+function createQuestion(): IRemedialQuestionDraft {
   return {
-    id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: draftKey("q"),
     variants: {
-      A: createEmptyVariant("A"),
-      B: createEmptyVariant("B"),
-      C: createEmptyVariant("C"),
+      A: createVariant(),
+      B: createVariant(),
+      C: createVariant(),
     },
   };
 }
 
-function latexTextToTiptapHtml(text: string): string {
-  if (!text) return "";
-  
-  if (text.includes('data-type="inline-math"') || text.includes('data-type="block-math"')) {
-    return text;
-  }
-
-  // 1. Convert block math $$...$$ to <div data-type="block-math" data-latex="..."></div>
-  let parsedText = text.replace(/\$\$((?:[^$]|\$[^\n$])+)\$\$/g, (_, latex) => {
-    const cleanLatex = latex.replace(/"/g, "&quot;");
-    return `<div data-type="block-math" data-latex="${cleanLatex}"></div>`;
-  });
-  
-  // 2. Convert inline math $...$ to <span data-type="inline-math" data-latex="..."></span>
-  parsedText = parsedText.replace(/\$([^$\n]+)\$/g, (_, latex) => {
-    const cleanLatex = latex.replace(/"/g, "&quot;");
-    return `<span data-type="inline-math" data-latex="${cleanLatex}"></span>`;
-  });
-
-  // 3. Wrap plain text blocks in <p> tags if no HTML wrapper tags exist
-  const hasHtmlTags = /<\/?[a-z][\s\S]*>/i.test(text);
-  if (!hasHtmlTags) {
-    parsedText = parsedText
-      .split("\n")
-      .map((line) => `<p>${line || "<br>"}</p>`)
-      .join("");
-  }
-  
-  return parsedText;
-}
-
-function tiptapHtmlToLatexHtml(html: string): string {
-  if (!html) return "";
-  if (typeof window === "undefined") return html.replace(/<[^>]*>/g, "").trim();
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  function processNode(node: Node): string {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const el = node as Element;
-      const dt = el.getAttribute("data-type");
-      if (dt === "inline-math") {
-        const l = el.getAttribute("data-latex") ?? "";
-        return l ? `$${l}$` : "";
-      }
-      if (dt === "block-math") {
-        const l = el.getAttribute("data-latex") ?? "";
-        return l ? `$$${l}$$` : "";
-      }
-      const tag = el.tagName.toLowerCase();
-      const inner = Array.from(el.childNodes).map(processNode).join("");
-      const attributes = Array.from(el.attributes)
-        .map((attr) => `${attr.name}="${attr.value}"`)
-        .join(" ");
-      return `<${tag}${attributes ? " " + attributes : ""}>${inner}</${tag}>`;
-    }
-    return "";
-  }
-  return Array.from(doc.body.childNodes)
-    .map(processNode)
-    .join("")
-    .replace(/\n+$/, "");
-}
-
-function getYouTubeEmbedUrl(url: string): string | null {
-  if (!url) return null;
-  try {
-    const u = new URL(url);
-    if (u.hostname.includes("youtube.com") && u.searchParams.get("v"))
-      return `https://www.youtube.com/embed/${u.searchParams.get("v")}`;
-    if (u.hostname === "youtu.be")
-      return `https://www.youtube.com/embed${u.pathname}`;
-    if (u.hostname.includes("youtube.com") && u.pathname.startsWith("/embed/"))
-      return url;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function parseVariant(
-  v?: GsRemedialVariant,
-  label: string = "A",
+function hydrateVariant(
+  variant?: GsRemedialVariant,
 ): IVariantDraft {
-  if (!v) return createEmptyVariant(label);
+  if (!variant) return createVariant();
+  const options = [...(variant.options ?? [])].sort(
+    (left, right) => (left.orderNumber ?? 0) - (right.orderNumber ?? 0),
+  );
+  const firstCorrectIndex = options.findIndex((option) => option.isCorrect);
   return {
-    id: v.id,
-    prompt: latexTextToTiptapHtml(v.textQuestion ?? ""),
-    options: {
-      A: {
-        id: v.options.find((o) => o.option === "A")?.id,
-        text: latexTextToTiptapHtml(
-          v.options.find((o) => o.option === "A")?.textAnswer ?? "",
-        ),
-      },
-      B: {
-        id: v.options.find((o) => o.option === "B")?.id,
-        text: latexTextToTiptapHtml(
-          v.options.find((o) => o.option === "B")?.textAnswer ?? "",
-        ),
-      },
-      C: {
-        id: v.options.find((o) => o.option === "C")?.id,
-        text: latexTextToTiptapHtml(
-          v.options.find((o) => o.option === "C")?.textAnswer ?? "",
-        ),
-      },
-      D: {
-        id: v.options.find((o) => o.option === "D")?.id,
-        text: latexTextToTiptapHtml(
-          v.options.find((o) => o.option === "D")?.textAnswer ?? "",
-        ),
-      },
-    },
-    correctAnswer:
-      (v.options.find((o) => o.isCorrect)?.option as ChoiceKey) ?? "A",
-    pembahasan: latexTextToTiptapHtml(v.discussionText ?? ""),
-    videoUrl: v.discussionVideoUrl ?? "",
+    id: variant.id,
+    questionType: "MULTIPLE_CHOICE",
+    prompt: latexTextToTiptapHtml(variant.textQuestion ?? ""),
+    options:
+      options.length > 0
+        ? options.map((option, index) => ({
+            key: option.id,
+            id: option.id,
+            text: latexTextToTiptapHtml(option.textAnswer ?? ""),
+            isCorrect: index === firstCorrectIndex,
+          }))
+        : [createOption(), createOption()],
+    statements: [],
+    pembahasan: latexTextToTiptapHtml(variant.discussionText ?? ""),
+    videoUrl: variant.discussionVideoUrl ?? "",
   };
 }
 
-function prefillQuestions(rt: GsRemedialTest): IRemedialQuestionDraft[] {
-  if (!rt.questions?.length) return [createEmptyQuestion()];
-  return rt.questions.map((q) => ({
-    id: q.id,
-    variants: {
-      A: parseVariant(
-        q.variants.find((v) => v.packageLabel === "A"),
-        "A",
-      ),
-      B: parseVariant(
-        q.variants.find((v) => v.packageLabel === "B"),
-        "B",
-      ),
-      C: parseVariant(
-        q.variants.find((v) => v.packageLabel === "C"),
-        "C",
-      ),
-    },
+function prefillQuestions(test: GsRemedialTest): IRemedialQuestionDraft[] {
+  return test.questions?.length
+    ? test.questions.map((question) => ({
+        id: question.id,
+        variants: {
+          A: hydrateVariant(
+            question.variants.find((variant) => variant.packageLabel === "A"),
+          ),
+          B: hydrateVariant(
+            question.variants.find((variant) => variant.packageLabel === "B"),
+          ),
+          C: hydrateVariant(
+            question.variants.find((variant) => variant.packageLabel === "C"),
+          ),
+        },
+      }))
+    : [createQuestion()];
+}
+
+function buildPayload(
+  questions: IRemedialQuestionDraft[],
+  isUpsert: boolean,
+) {
+  return questions.map((question, questionIndex) => ({
+    ...(isUpsert && !question.id.startsWith("q-") ? { id: question.id } : {}),
+    questionNumber: questionIndex + 1,
+    variants: VARIANT_LABELS.map((label) => {
+      const variant = question.variants[label];
+      const discussionText = tiptapHtmlToLatexHtml(variant.pembahasan);
+      return {
+        ...(isUpsert && variant.id ? { id: variant.id } : {}),
+        packageLabel: label,
+        questionType: "MULTIPLE_CHOICE" as const,
+        textQuestion:
+          tiptapHtmlToLatexHtml(variant.prompt) ||
+          `Soal ${label} ${questionIndex + 1}`,
+        ...(discussionText ? { discussionText } : {}),
+        ...(variant.videoUrl.trim()
+          ? { discussionVideoUrl: variant.videoUrl.trim() }
+          : {}),
+        options: variant.options.map((option) => ({
+          ...(isUpsert && option.id ? { id: option.id } : {}),
+          textAnswer: tiptapHtmlToLatexHtml(option.text) || "-",
+          isCorrect: option.isCorrect,
+        })),
+      };
+    }),
   }));
 }
+
+
+type RemedialDraftStatus = "complete" | "incomplete" | "empty";
+
+function getRemedialVariantStatus(
+  variant: IVariantDraft,
+): RemedialDraftStatus {
+  const hasPrompt = Boolean(tiptapHtmlToLatexHtml(variant.prompt).trim());
+  const hasAnyContent =
+    hasPrompt ||
+    variant.options.some((option) =>
+      Boolean(tiptapHtmlToLatexHtml(option.text).trim()),
+    ) ||
+    variant.statements.some((statement) =>
+      Boolean(tiptapHtmlToLatexHtml(statement.text).trim()),
+    );
+
+  if (!hasAnyContent) return "empty";
+  if (!hasPrompt) return "incomplete";
+
+  if (variant.questionType === "COMPLEX_TRUE_FALSE") {
+    return variant.statements.length >= 1 &&
+      variant.statements.every((statement) =>
+        Boolean(tiptapHtmlToLatexHtml(statement.text).trim()),
+      )
+      ? "complete"
+      : "incomplete";
+  }
+
+  const correctCount = variant.options.filter((option) => option.isCorrect).length;
+  const optionsValid =
+    variant.options.length >= 2 &&
+    variant.options.every((option) =>
+      Boolean(tiptapHtmlToLatexHtml(option.text).trim()),
+    );
+  const keyValid =
+    variant.questionType === "MULTIPLE_CHOICE"
+      ? correctCount === 1
+      : correctCount >= 1;
+  return optionsValid && keyValid ? "complete" : "incomplete";
+}
+
+const REMEDIAL_STATUS_LABEL: Record<RemedialDraftStatus, string> = {
+  complete: "Terisi lengkap",
+  incomplete: "Belum lengkap",
+  empty: "Belum diisi",
+};
+
+const REMEDIAL_STATUS_DOT: Record<RemedialDraftStatus, string> = {
+  complete: "bg-emerald-500",
+  incomplete: "bg-amber-500",
+  empty: "bg-[#9CA3AF]",
+};
 
 interface IProps {
   editId?: string;
@@ -229,353 +252,493 @@ export default function TeacherCreateRemedialContent({
   editId,
   role = "teacher",
 }: IProps) {
-  const basePath = role === "admin" ? "/admin/dashboard" : "/teacher/dashboard";
+  const basePath =
+    role === "admin" ? "/admin/dashboard" : "/teacher/dashboard";
   const router = useRouter();
   const isEditing = Boolean(editId);
   const { data: existingTest, isLoading: loadingExisting } =
     useGsRemedialTestById(editId ?? "");
   const createMutation = useGsCreateRemedialTest();
   const updateMutation = useGsUpdateRemedialTest();
-  const uploadMutation = useGsUploadFile();
-  const deleteMutation = useGsDeleteFile();
-  const assignRemedialTestMutation = useGsAssignRemedialTestToTeacher();
+  const assignMutation = useGsAssignRemedialTestToTeacher();
+  const { onImageUpload, onImageDelete, deleteImage, isUploadingImage } =
+    useRichTextUpload();
 
   const [testTitle, setTestTitle] = useState("");
   const [durationMinutes, setDurationMinutes] = useState("60");
-  const [kkm, setKkm] = useState<number>(75);
+  const [kkm, setKkm] = useState(75);
   const [description, setDescription] = useState("");
-
-  const [questions, setQuestions] = useState<IRemedialQuestionDraft[]>([
-    createEmptyQuestion(),
+  const [questions, setQuestions] = useState<IRemedialQuestionDraft[]>(() => [
+    createQuestion(),
   ]);
   const [activePackage, setActivePackage] = useState<VariantLabel>("A");
-  const [openQuestionIds, setOpenQuestionIds] = useState<string[]>([]);
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
+  const [questionsDirty, setQuestionsDirty] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [serverErrors, setServerErrors] =
+    useState<ParsedFlexibleValidationErrors | null>(null);
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
 
-  const [teacherId, setTeacherId] = useState<string>("");
-  const [teacherName, setTeacherName] = useState<string>("");
-  const [debounceQuery, setDebounceQuery] = useState<string>("");
+  const [teacherId, setTeacherId] = useState("");
+  const [teacherName, setTeacherName] = useState("");
+  const [debounceQuery, setDebounceQuery] = useState("");
 
-  // ── HIT ENDPOINT API SEARCH USER ──
   const { data: teachers, isPending } = useSearchUser({
     role: "teacher",
     limit: 10,
     search: debounceQuery,
   });
 
-  const teacherOptions = useMemo(() => {
-    if (!teachers?.users) return [];
-    return teachers.users.map((user) => ({
-      value: user.profileId,
-      label: `${user.fullName} (${user.schoolName ?? "Tanpa Sekolah"})`,
-    }));
-  }, [teachers]);
+  const teacherOptions = useMemo(
+    () =>
+      teachers?.users?.map((user) => ({
+        value: user.profileId,
+        label: `${user.fullName} (${user.schoolName ?? "Tanpa Sekolah"})`,
+      })) ?? [],
+    [teachers],
+  );
 
-  // ── SINKRONISASI DATA UTAMA SAAT PROSES EDIT (HYDRATION) ──
   useEffect(() => {
-    if (isEditing && existingTest && !hydrated) {
-      setTestTitle(existingTest.testName);
-      setDurationMinutes(String(existingTest.durationMinutes));
-      setKkm(existingTest.passingScore);
-      setDescription(existingTest.description ?? "");
-
-      const prefilled = prefillQuestions(existingTest);
-      setQuestions(prefilled);
-      setOpenQuestionIds(prefilled.map((q) => q.id));
-      setTeacherId(existingTest.teacherId);
-
-      // KUNCI PERBAIKAN 1: Pasang langsung nama guru dari API jika tersedia, agar bypass debounce antrean awal
-      if ((existingTest as any).teacherName) {
-        setTeacherName((existingTest as any).teacherName);
-        setDebounceQuery((existingTest as any).teacherName);
-      }
-
-      setHydrated(true);
+    if (!isEditing || !existingTest || hydrated) return;
+    setTestTitle(existingTest.testName);
+    setDurationMinutes(String(existingTest.durationMinutes));
+    setKkm(existingTest.passingScore);
+    setDescription(existingTest.description ?? "");
+    const initial = prefillQuestions(existingTest);
+    setQuestions(initial);
+    setTeacherId(existingTest.teacherId);
+    if (existingTest.teacherName) {
+      setTeacherName(existingTest.teacherName);
+      setDebounceQuery(existingTest.teacherName);
     }
-  }, [isEditing, existingTest, hydrated]);
+    setQuestionsDirty(false);
+    setHydrated(true);
+  }, [existingTest, hydrated, isEditing]);
 
-  // KUNCI PERBAIKAN 2: Jika backend tidak melempar teacherName flat, cari nama secara manual dari list users ter-load
   useEffect(() => {
-    if (isEditing && teacherId && teachers?.users && !teacherName) {
-      const currentTeacher = teachers.users.find(
-        (u) => u.profileId === teacherId,
-      );
-      if (currentTeacher) {
-        setTeacherName(currentTeacher.fullName);
-        setDebounceQuery(currentTeacher.fullName);
-      }
-    }
-  }, [isEditing, teacherId, teachers, teacherName]);
-
-  // Debounce input interval pencarian guru pengampu
-  useEffect(() => {
-    if (
-      isEditing &&
-      existingTest &&
-      teacherName === (existingTest as any).teacherName
-    ) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setDebounceQuery(teacherName);
-    }, 600);
-
-    return () => clearTimeout(timer);
-  }, [teacherName, isEditing, existingTest]);
-
-  /* ── helpers ── */
-  const addQuestion = () => {
-    const q = createEmptyQuestion();
-    setQuestions((prev) => [...prev, q]);
-    setOpenQuestionIds((prev) => [...prev, q.id]);
-  };
-
-  const removeQuestion = (qId: string) => {
-    const targetQ = questions.find((q) => q.id === qId);
-    if (targetQ) {
-      const urlsToDelete: string[] = [];
-      const imageRegex = /https?:\/\/[^\s"'>]+\/uploads\/images\/[^\s"'>]+/g;
-      const extractUrls = (html: string) => {
-        const matches = html.match(imageRegex);
-        if (matches) urlsToDelete.push(...matches);
-      };
-
-      extractUrls(targetQ.variants.A.pembahasan);
-      extractUrls(targetQ.variants.B.pembahasan);
-      VARIANT_LABELS.forEach((vLabel) => {
-        const variant = targetQ.variants[vLabel];
-        extractUrls(variant.prompt);
-        CHOICE_KEYS.forEach((key) => {
-          extractUrls(variant.options[key].text);
-        });
-      });
-
-      urlsToDelete.forEach(async (url) => {
-        try {
-          await deleteMutation.mutateAsync(url);
-        } catch (e) { }
-      });
-    }
-
-    setQuestions((prev) => {
-      const next = prev.filter((q) => q.id !== qId);
-      if (next.length === 0) {
-        const fallback = createEmptyQuestion();
-        setOpenQuestionIds((o) => [...o.filter((x) => x !== qId), fallback.id]);
-        return [fallback];
-      }
-      return next;
-    });
-    setOpenQuestionIds((prev) => prev.filter((x) => x !== qId));
-  };
-
-  const toggleQuestion = (id: string) =>
-    setOpenQuestionIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    if (!isEditing || !teacherId || !teachers?.users || teacherName) return;
+    const current = teachers.users.find(
+      (user) => user.profileId === teacherId,
     );
+    if (current) {
+      setTeacherName(current.fullName);
+      setDebounceQuery(current.fullName);
+    }
+  }, [isEditing, teacherId, teacherName, teachers]);
+
+  useEffect(() => {
+    if (isEditing && teacherName === existingTest?.teacherName) return;
+    const timer = window.setTimeout(() => setDebounceQuery(teacherName), 600);
+    return () => window.clearTimeout(timer);
+  }, [existingTest?.teacherName, isEditing, teacherName]);
 
   const updateQuestion = (
-    qId: string,
-    updater: (q: IRemedialQuestionDraft) => Partial<IRemedialQuestionDraft>,
+    questionId: string,
+    updater: (question: IRemedialQuestionDraft) => IRemedialQuestionDraft,
   ) => {
-    setQuestions((prev) =>
-      prev.map((q) => {
-        if (q.id !== qId) return q;
-        return { ...q, ...updater(q) };
-      }),
+    setQuestions((current) =>
+      current.map((question) =>
+        question.id === questionId ? updater(question) : question,
+      ),
     );
+    setQuestionsDirty(true);
+    setServerErrors(null);
   };
 
   const updateVariant = (
-    qId: string,
-    updater: (v: IVariantDraft) => IVariantDraft,
+    questionId: string,
+    updater: (variant: IVariantDraft) => IVariantDraft,
   ) => {
-    setQuestions((prev) =>
-      prev.map((q) => {
-        if (q.id !== qId) return q;
-        return {
-          ...q,
-          variants: {
-            ...q.variants,
-            [activePackage]: updater(q.variants[activePackage]),
-          },
-        };
-      }),
-    );
+    updateQuestion(questionId, (question) => ({
+      ...question,
+      variants: {
+        ...question.variants,
+        [activePackage]: updater(question.variants[activePackage]),
+      },
+    }));
   };
 
-  /* ── build payload ── */
-  const buildPayload = (isUpsert: boolean) =>
-    questions.map((q, qi) => {
+  const updateOption = (
+    questionId: string,
+    optionKey: string,
+    patch: Partial<IOptionDraft>,
+  ) => {
+    updateVariant(questionId, (variant) => ({
+      ...variant,
+      options: variant.options.map((option) =>
+        option.key === optionKey ? { ...option, ...patch } : option,
+      ),
+    }));
+  };
+
+  const toggleCorrect = (questionId: string, optionKey: string) => {
+    updateVariant(questionId, (variant) => {
+      if (variant.questionType === "MCMA") {
+        return {
+          ...variant,
+          options: variant.options.map((option) =>
+            option.key === optionKey
+              ? { ...option, isCorrect: !option.isCorrect }
+              : option,
+          ),
+        };
+      }
       return {
-        ...(isUpsert && q.id && !q.id.startsWith("q-") ? { id: q.id } : {}),
-        questionNumber: qi + 1,
-        variants: VARIANT_LABELS.map((label) => {
-          const variant = q.variants[label];
-          const hasDiscussion = label === "A" || label === "B";
-          return {
-            ...(isUpsert && variant.id ? { id: variant.id } : {}),
-            packageLabel: label,
-            textQuestion:
-              tiptapHtmlToLatexHtml(variant.prompt) ||
-              `Soal ${label} ${qi + 1}`,
-            discussionText: hasDiscussion
-              ? (tiptapHtmlToLatexHtml(variant.pembahasan) || `Pembahasan soal ${label} ${qi + 1}`)
-              : undefined,
-            discussionVideoUrl: hasDiscussion
-              ? (variant.videoUrl || undefined)
-              : undefined,
-            options: CHOICE_KEYS.map((key) => {
-              return {
-                ...(isUpsert && variant.options[key].id
-                  ? { id: variant.options[key].id }
-                  : {}),
-                option: key,
-                textAnswer:
-                  tiptapHtmlToLatexHtml(variant.options[key].text) ||
-                  `Jawaban ${key}`,
-                isCorrect: variant.correctAnswer === key,
-              };
-            }),
-          };
-        }),
+        ...variant,
+        options: variant.options.map((option) => ({
+          ...option,
+          isCorrect: option.key === optionKey,
+        })),
       };
     });
+  };
 
-  /* ── submit ── */
-  const handleSave = () => {
-    if (!testTitle.trim()) {
-      showToast.error("Judul tes tidak boleh kosong");
-      return;
+  const addOption = (questionId: string) => {
+    updateVariant(questionId, (variant) => ({
+      ...variant,
+      options: [...variant.options, createOption()],
+    }));
+  };
+
+  const removeOption = (questionId: string, optionKey: string) => {
+    updateVariant(questionId, (variant) => {
+      if (variant.options.length <= 2) {
+        showToast.warning("Minimal 2 opsi jawaban.");
+        return variant;
+      }
+      return {
+        ...variant,
+        options: variant.options.filter(
+          (option) => option.key !== optionKey,
+        ),
+      };
+    });
+  };
+
+
+  const addStatement = (questionId: string) => {
+    updateVariant(questionId, (variant) => ({
+      ...variant,
+      statements: [...variant.statements, createStatement()],
+    }));
+  };
+
+  const updateStatement = (
+    questionId: string,
+    statementKey: string,
+    patch: Partial<IStatementDraft>,
+  ) => {
+    updateVariant(questionId, (variant) => ({
+      ...variant,
+      statements: variant.statements.map((statement) =>
+        statement.key === statementKey
+          ? { ...statement, ...patch }
+          : statement,
+      ),
+    }));
+  };
+
+  const removeStatement = (questionId: string, statementKey: string) => {
+    updateVariant(questionId, (variant) => {
+      if (variant.statements.length <= 1) {
+        showToast.warning("Minimal 1 pernyataan.");
+        return variant;
+      }
+      return {
+        ...variant,
+        statements: variant.statements.filter(
+          (statement) => statement.key !== statementKey,
+        ),
+      };
+    });
+  };
+
+  const addQuestion = () => {
+    const question = createQuestion();
+    setQuestions((current) => [...current, question]);
+    setActiveQuestionIndex(questions.length);
+    setQuestionsDirty(true);
+  };
+
+  const removeQuestion = (id: string) => {
+    const target = questions.find((question) => question.id === id);
+    if (target) {
+      const urls: string[] = [];
+      const imageRegex = /https?:\/\/[^\s"'>]+\/uploads\/images\/[^\s"'>]+/g;
+      const collect = (html: string) => {
+        const matches = html.match(imageRegex);
+        if (matches) urls.push(...matches);
+      };
+      VARIANT_LABELS.forEach((label) => {
+        const variant = target.variants[label];
+        collect(variant.prompt);
+        collect(variant.pembahasan);
+        variant.options.forEach((option) => collect(option.text));
+        variant.statements.forEach((statement) => collect(statement.text));
+      });
+      urls.forEach((url) => {
+        void deleteImage(url).catch(() => undefined);
+      });
+    }
+    const removeIndex = questions.findIndex((question) => question.id === id);
+    setQuestions((current) => {
+      const next = current.filter((question) => question.id !== id);
+      return next.length > 0 ? next : [createQuestion()];
+    });
+    setActiveQuestionIndex((current) => {
+      if (removeIndex < 0) return current;
+      if (removeIndex < current) return current - 1;
+      return Math.min(current, Math.max(questions.length - 2, 0));
+    });
+    setQuestionsDirty(true);
+  };
+
+  const validate = () => {
+    if (testTitle.trim().length < 3 || testTitle.trim().length > 255) {
+      showToast.error("Judul tes harus 3–255 karakter.");
+      return false;
+    }
+    if (description.length > 2000) {
+      showToast.error("Deskripsi maksimal 2000 karakter.");
+      return false;
+    }
+    if (Number(durationMinutes) < 1) {
+      showToast.error("Durasi minimal 1 menit.");
+      return false;
+    }
+    if (kkm < 0 || kkm > 100) {
+      showToast.error("KKM harus 0–100.");
+      return false;
     }
     if (role === "admin" && !teacherId) {
-      showToast.error("Silakan pilih guru pengampu terlebih dahulu");
-      return;
+      showToast.error("Silakan pilih guru pengampu terlebih dahulu.");
+      return false;
     }
 
-    for (let qi = 0; qi < questions.length; qi++) {
-      const q = questions[qi];
-
+    for (let questionIndex = 0; questionIndex < questions.length; questionIndex++) {
+      const question = questions[questionIndex];
       for (const label of VARIANT_LABELS) {
-        const variant = q.variants[label];
-        const varErrorLabel = `Paket ${label}, Soal ${qi + 1}`;
+        const variant = question.variants[label];
+        const errorLabel = `Paket ${label}, Soal ${questionIndex + 1}`;
         if (!tiptapHtmlToLatexHtml(variant.prompt).trim()) {
-          showToast.error(`${varErrorLabel}: Pertanyaan tidak boleh kosong`);
-          setOpenQuestionIds((prev) => [...new Set([...prev, q.id])]);
+          showToast.error(`${errorLabel}: pertanyaan wajib diisi.`);
           setActivePackage(label);
-          return;
+          return false;
         }
-
-        // Discussion validation: only for Paket A and Paket B
-        if (label === "A" || label === "B") {
-          if (!tiptapHtmlToLatexHtml(variant.pembahasan).trim()) {
-            showToast.error(`${varErrorLabel}: Pembahasan tidak boleh kosong`);
-            setOpenQuestionIds((prev) => [...new Set([...prev, q.id])]);
-            setActivePackage(label);
-            return;
-          }
-          if (!variant.videoUrl.trim()) {
-            showToast.error(`${varErrorLabel}: URL video pembahasan wajib diisi`);
-            setOpenQuestionIds((prev) => [...new Set([...prev, q.id])]);
-            setActivePackage(label);
-            return;
-          }
+        if (variant.videoUrl.trim()) {
           try {
-            new URL(variant.videoUrl);
+            new URL(variant.videoUrl.trim());
           } catch {
-            showToast.error(`${varErrorLabel}: URL video pembahasan tidak valid`);
-            setOpenQuestionIds((prev) => [...new Set([...prev, q.id])]);
+            showToast.error(`${errorLabel}: URL video tidak valid.`);
             setActivePackage(label);
-            return;
+            return false;
           }
+        }
+        if (variant.questionType === "COMPLEX_TRUE_FALSE") {
+          if (variant.statements.length < 1) {
+            showToast.error(`${errorLabel}: minimal 1 pernyataan.`);
+            return false;
+          }
+          for (const statement of variant.statements) {
+            if (!tiptapHtmlToLatexHtml(statement.text).trim()) {
+              showToast.error(`${errorLabel}: teks pernyataan wajib diisi.`);
+              setActivePackage(label);
+              return false;
+            }
+          }
+          continue;
+        }
+        if (variant.options.length < 2) {
+          showToast.error(`${errorLabel}: minimal 2 opsi jawaban.`);
+          return false;
+        }
+        if (
+          variant.options.some(
+            (option) => !tiptapHtmlToLatexHtml(option.text).trim(),
+          )
+        ) {
+          showToast.error(`${errorLabel}: teks opsi wajib diisi.`);
+          setActivePackage(label);
+          return false;
+        }
+        const correctCount = variant.options.filter(
+          (option) => option.isCorrect,
+        ).length;
+        if (variant.questionType === "MULTIPLE_CHOICE" && correctCount !== 1) {
+          showToast.error(`${errorLabel}: pilih tepat 1 jawaban benar.`);
+          setActivePackage(label);
+          return false;
+        }
+        if (variant.questionType === "MCMA" && correctCount < 1) {
+          showToast.error(`${errorLabel}: pilih minimal 1 jawaban benar.`);
+          setActivePackage(label);
+          return false;
         }
       }
     }
+    return true;
+  };
+
+  const handleMutationError = (error: Error) => {
+    if (error instanceof GsApiError && error.status === 409) {
+      setLockMessage(error.message);
+      return;
+    }
+    if (error instanceof GsApiError && error.status === 400) {
+      const fieldErrors = getGsFieldErrors(error.errors);
+      if (fieldErrors.length > 0) {
+        const parsed = parseFlexibleValidationErrors(fieldErrors);
+        setServerErrors(parsed);
+        const firstIndex = parsed.questionIndices[0] ?? 0;
+        setActivePackage(
+          VARIANT_LABELS[
+            Math.min(
+              2,
+              Number(
+                Object.keys(parsed.byVariantIndex[firstIndex] ?? {})[0] ?? 0,
+              ),
+            )
+          ],
+        );
+        const question = questions[firstIndex];
+        if (question) {
+        }
+        window.setTimeout(
+          () => scrollToFirstTkaError(parsed.firstErrorField),
+          50,
+        );
+      }
+    }
+    showToast.error(error.message || "Gagal menyimpan tes remedial.");
+  };
+
+  const saveMetadataOnly = () => {
+    if (!editId) return;
+    updateMutation.mutate(
+      {
+        id: editId,
+        data: {
+          testName: testTitle,
+          description: description || null,
+          passingScore: kkm,
+        },
+      },
+      {
+        onSuccess: () => {
+          setLockMessage(null);
+          showToast.success("Metadata tes remedial berhasil disimpan.");
+          router.push(`${basePath}/manage-remedial`);
+        },
+        onError: (error) => showToast.error(error.message),
+      },
+    );
+  };
+
+  const handleSave = () => {
+    if (!validate()) return;
+    setServerErrors(null);
 
     if (isEditing && editId) {
-      const initialTeacherId = existingTest?.teacherId ?? "";
-      const shouldAssignTeacher = role === "admin" && teacherId && teacherId !== initialTeacherId;
-
+      const shouldAssignTeacher =
+        role === "admin" &&
+        teacherId &&
+        teacherId !== existingTest?.teacherId;
+      const duration = Number(durationMinutes) || 60;
       updateMutation.mutate(
         {
           id: editId,
           data: {
             testName: testTitle,
             description: description || null,
-            durationMinutes: Number(durationMinutes) || 60,
             passingScore: kkm,
             teacherId: teacherId || undefined,
-            questions: buildPayload(true),
+            ...(duration !== existingTest?.durationMinutes
+              ? { durationMinutes: duration }
+              : {}),
+            ...(questionsDirty
+              ? { questions: buildPayload(questions, true) }
+              : {}),
           },
         },
         {
           onSuccess: () => {
             if (shouldAssignTeacher) {
-              assignRemedialTestMutation.mutate(
-                { remedialTestId: editId, teacherId: teacherId },
+              assignMutation.mutate(
+                { remedialTestId: editId, teacherId },
                 {
                   onSuccess: () => {
-                    showToast.success("Tes remedial dan guru pengampu berhasil diperbarui");
+                    showToast.success("Tes remedial berhasil diperbarui.");
                     router.push(`${basePath}/manage-remedial`);
                   },
-                  onError: (err) => {
-                    showToast.error(err.message ?? "Tes remedial diperbarui, tetapi gagal mengubah guru pengampu");
+                  onError: (error) => {
+                    showToast.error(
+                      error.message ??
+                        "Tes diperbarui, tetapi gagal mengubah guru pengampu.",
+                    );
                     router.push(`${basePath}/manage-remedial`);
                   },
-                }
+                },
               );
-            } else {
-              showToast.success("Tes remedial berhasil diperbarui");
-              router.push(`${basePath}/manage-remedial`);
+              return;
             }
+            showToast.success("Tes remedial berhasil diperbarui.");
+            router.push(`${basePath}/manage-remedial`);
           },
-          onError: () => showToast.error("Gagal memperbarui tes remedial"),
+          onError: handleMutationError,
         },
       );
-    } else {
-      createMutation.mutate(
-        {
-          testName: testTitle,
-          description: description || null,
-          durationMinutes: Number(durationMinutes) || 60,
-          passingScore: kkm,
-          teacherId: teacherId || undefined,
-          questions: buildPayload(false),
-        },
-        {
-          onSuccess: (data) => {
-            showToast.success("Tes remedial berhasil dibuat");
-            const id = (data as GsRemedialTest).id;
-            router.push(
-              id
-                ? `${basePath}/manage-remedial/${id}`
-                : `${basePath}/manage-remedial`,
-            );
-          },
-          onError: () => showToast.error("Gagal membuat tes remedial"),
-        },
-      );
+      return;
     }
+
+    createMutation.mutate(
+      {
+        testName: testTitle,
+        description: description || null,
+        durationMinutes: Number(durationMinutes) || 60,
+        passingScore: kkm,
+        teacherId: teacherId || undefined,
+        questions: buildPayload(questions, false),
+      },
+      {
+        onSuccess: (data) => {
+          showToast.success("Tes remedial berhasil dibuat.");
+          router.push(
+            data?.id
+              ? `${basePath}/manage-remedial/${data.id}`
+              : `${basePath}/manage-remedial`,
+          );
+        },
+        onError: handleMutationError,
+      },
+    );
   };
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
-  if (isEditing && loadingExisting)
+  if (isEditing && loadingExisting) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center text-sm text-[#9CA3AF]">
         Memuat data…
       </div>
     );
+  }
+
+  const safeActiveIndex = Math.min(
+    activeQuestionIndex,
+    Math.max(questions.length - 1, 0),
+  );
+  const goToQuestion = (nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= questions.length) return;
+    setActiveQuestionIndex(nextIndex);
+  };
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 pb-16">
-      {/* Header */}
+    <div className="w-full space-y-6 pb-16">
       <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={() => router.push(`${basePath}/manage-remedial`)}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-lottie-teal/10 bg-white text-lottie-teal hover:bg-lottie-teal/5 transition cursor-pointer"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-lottie-teal/10 bg-white text-lottie-teal transition hover:bg-lottie-teal/5"
           aria-label="Kembali"
         >
           <ChevronLeftIcon className="h-5 w-5" />
@@ -585,14 +748,11 @@ export default function TeacherCreateRemedialContent({
             {isEditing ? "Edit Tes Remedial" : "Buat Tes Remedial Baru"}
           </h1>
           <p className="text-sm text-[#9CA3AF]">
-            {isEditing
-              ? "Ubah informasi dan soal tes remedial"
-              : "Isi informasi dan tambahkan soal tes remedial"}
+            Tiap paket A/B/C dapat memakai tipe soal berbeda.
           </p>
         </div>
       </div>
 
-      {/* Info Tes */}
       <section className="space-y-4 getmath-card px-6 py-5">
         <p className="text-sm font-semibold text-[#374151]">Informasi Tes</p>
         <div className="space-y-1.5">
@@ -602,9 +762,9 @@ export default function TeacherCreateRemedialContent({
           <input
             type="text"
             value={testTitle}
-            onChange={(e) => setTestTitle(e.target.value)}
+            onChange={(event) => setTestTitle(event.target.value)}
             placeholder="Misal: Remedial Aljabar Dasar"
-            className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+            className={inputClass}
           />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -616,8 +776,8 @@ export default function TeacherCreateRemedialContent({
               type="number"
               min={1}
               value={durationMinutes}
-              onChange={(e) => setDurationMinutes(e.target.value)}
-              className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+              onChange={(event) => setDurationMinutes(event.target.value)}
+              className={inputClass}
             />
           </div>
           <div className="space-y-1.5">
@@ -629,8 +789,8 @@ export default function TeacherCreateRemedialContent({
               min={0}
               max={100}
               value={kkm}
-              onChange={(e) => setKkm(Number(e.target.value))}
-              className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+              onChange={(event) => setKkm(Number(event.target.value))}
+              className={inputClass}
             />
           </div>
         </div>
@@ -640,143 +800,355 @@ export default function TeacherCreateRemedialContent({
           </label>
           <textarea
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Deskripsi singkat..."
+            onChange={(event) => setDescription(event.target.value)}
             rows={2}
-            className="w-full resize-none rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
+            className={cn(inputClass, "resize-none")}
+            placeholder="Deskripsi singkat..."
           />
         </div>
-
-        {/* Input Guru (Hanya Admin) */}
         {role === "admin" && (
-          <div className="space-y-1.5">
-            <SearchableInput
-              label="Guru (Pembuat Tes)"
-              placeholder="Cari guru..."
-              value={teacherName}
-              onChange={(label, option) => {
-                setTeacherName(label);
-                if (option?.value) {
-                  setTeacherId(option.value);
-                } else {
-                  setTeacherId("");
-                }
-              }}
-              options={teacherOptions}
-              isLoading={isPending}
-              required
-            />
-          </div>
+          <SearchableInput
+            label="Guru (Pembuat Tes)"
+            placeholder="Cari guru..."
+            value={teacherName}
+            onChange={(label, option) => {
+              setTeacherName(label);
+              setTeacherId(option?.value ?? "");
+            }}
+            options={teacherOptions}
+            isLoading={isPending}
+            required
+          />
         )}
       </section>
 
-      {/* Paket Soal */}
-      <section className="overflow-hidden getmath-card">
-        {/* Tab bar */}
-        <div className="flex items-center gap-0 overflow-x-auto border-b border-[#E5E7EB] bg-lottie-teal/5">
-          {VARIANT_LABELS.map((label) => {
-            const isActive = activePackage === label;
-            return (
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">
+              Bank Soal
+            </h2>
+            <p className="text-sm text-[#9CA3AF]">
+              {questions.length} soal · satu soal ditampilkan per halaman
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addQuestion}
+            className="inline-flex items-center gap-2 rounded-xl bg-lottie-teal px-4 py-2 text-sm font-semibold text-white"
+          >
+            <PlusIcon className="h-4 w-4" /> Tambah Soal
+          </button>
+        </div>
+
+        <div className="getmath-card overflow-hidden">
+          <div className="flex items-center overflow-x-auto border-b border-[#E5E7EB] bg-lottie-teal/5">
+            {VARIANT_LABELS.map((label) => (
               <button
                 key={label}
                 type="button"
                 onClick={() => setActivePackage(label)}
                 className={cn(
-                  "relative flex-1 px-5 py-3 text-sm font-semibold transition whitespace-nowrap cursor-pointer",
-                  isActive
+                  "relative flex-1 whitespace-nowrap px-5 py-3 text-sm font-semibold transition",
+                  activePackage === label
                     ? "border-b-2 border-lottie-teal bg-white text-lottie-teal"
                     : "text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#374151]",
                 )}
               >
                 Paket {label}
               </button>
-            );
-          })}
+            ))}
+          </div>
+          <p className="px-5 py-3 text-xs text-[#6B7280]">
+            Navigasi soal dan status di bawah mengikuti Paket {activePackage}.
+          </p>
         </div>
 
-        <div className="p-4 space-y-3">
-          {questions.map((question, qi) => {
-            const isOpen = openQuestionIds.includes(question.id);
-            const variant = question.variants[activePackage];
-            const preview = tiptapHtmlToLatexHtml(variant.prompt);
+        <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <aside className="getmath-card h-fit space-y-3 p-4 lg:sticky lg:top-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-[#111827]">
+                Navigasi Soal
+              </p>
+              <span className="text-xs text-[#9CA3AF]">
+                {questions.length} soal
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-6 gap-2 sm:grid-cols-8 lg:grid-cols-4"
+              role="group"
+              aria-label="Navigasi soal"
+            >
+              {questions.map((question, questionIndex) => {
+                const status = getRemedialVariantStatus(
+                  question.variants[activePackage],
+                );
+                const isActive = questionIndex === safeActiveIndex;
+                const hasErrors =
+                  (serverErrors?.byQuestionIndex[questionIndex]?.length ?? 0) >
+                  0;
+                return (
+                  <button
+                    key={question.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    title={`Soal ${questionIndex + 1} - ${
+                      hasErrors ? "Perlu diperbaiki" : REMEDIAL_STATUS_LABEL[status]
+                    }`}
+                    onClick={() => goToQuestion(questionIndex)}
+                    className={cn(
+                      "flex h-10 items-center justify-center rounded-xl border text-sm font-semibold transition",
+                      isActive
+                        ? "border-lottie-teal bg-lottie-teal text-white shadow-sm"
+                        : hasErrors
+                          ? "border-rose-300 bg-rose-50 text-rose-700"
+                          : status === "complete"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : status === "incomplete"
+                              ? "border-amber-200 bg-amber-50 text-amber-700"
+                              : "border-[#E5E7EB] bg-white text-[#9CA3AF]",
+                    )}
+                  >
+                    {questionIndex + 1}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="space-y-1.5 border-t border-[#E5E7EB] pt-3">
+              {(["complete", "incomplete", "empty"] as RemedialDraftStatus[]).map(
+                (status) => (
+                  <p key={status} className="flex items-center gap-2 text-xs text-[#6B7280]">
+                    <span className={cn("h-2 w-2 rounded-full", REMEDIAL_STATUS_DOT[status])} />
+                    {REMEDIAL_STATUS_LABEL[status]}
+                  </p>
+                ),
+              )}
+            </div>
+          </aside>
 
-            return (
-              <div
-                key={question.id}
-                className="overflow-hidden rounded-2xl border border-[#E5E7EB]"
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleQuestion(question.id)}
-                  className="flex w-full justify-between items-center gap-3 bg-[#F9FAFB] px-4 py-3 text-left"
+          <div className="space-y-3">
+            {questions.map((question, questionIndex) => {
+              if (questionIndex !== safeActiveIndex) return null;
+              const variant = question.variants[activePackage];
+              const variantIndex = VARIANT_LABELS.indexOf(activePackage);
+              const errors = serverErrors
+                ? getFlexibleVariantErrors(
+                    serverErrors,
+                    questionIndex,
+                    variantIndex,
+                  )
+                : null;
+              const serverErrorCount =
+                serverErrors?.byQuestionIndex[questionIndex]?.length ?? 0;
+              const status = getRemedialVariantStatus(variant);
+
+              return (
+                <article
+                  key={question.id}
+                  data-error-question={questionIndex}
+                  className={cn(
+                    "getmath-card space-y-4 p-5",
+                    serverErrorCount > 0 && "border-rose-300",
+                  )}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
-                      {qi + 1}
-                    </span>
-                    <div className="max-w-md truncate text-sm">
-                      <MathText text={preview || `Soal ${qi + 1}`} />
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
+                        {questionIndex + 1}
+                      </span>
+                      <div>
+                        <p className="text-sm font-semibold text-[#111827]">
+                          Soal {questionIndex + 1} dari {questions.length} · Paket{" "}
+                          {activePackage}
+                        </p>
+                        <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#4B5563]">
+                          <span className={cn("h-1.5 w-1.5 rounded-full", REMEDIAL_STATUS_DOT[status])} />
+                          {serverErrorCount > 0
+                            ? `${serverErrorCount} error`
+                            : REMEDIAL_STATUS_LABEL[status]}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => removeQuestion(question.id)}
+                        disabled={questions.length <= 1}
+                        className="inline-flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm font-semibold text-[#DC2626] disabled:opacity-40"
+                      >
+                        <TrashIcon className="h-4 w-4" /> Hapus
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 rounded-full border border-lottie-teal/20 bg-lottie-teal/5 px-3 py-1 text-xs font-semibold text-lottie-teal">
-                      Benar: {variant.correctAnswer}
-                    </span>
-                    <ChevronLeftIcon
-                      className={cn(
-                        "h-5 w-5 shrink-0 text-[#6B7280] transition-transform",
-                        isOpen ? "-rotate-90" : "rotate-90",
-                      )}
-                    />
-                  </div>
-                </button>
 
-                {isOpen && (
-                  <div className="space-y-5 border-t border-[#E5E7EB] p-4">
-                    <div className="space-y-1.5">
+                  {serverErrorCount > 0 && errors?.general ? (
+                    <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                      {errors.general}
+                    </p>
+                  ) : null}
+                  {errors?.correctAnswer ? (
+                    <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                      {errors.correctAnswer}
+                    </p>
+                  ) : null}
+
+                    <div
+                      className="space-y-1.5"
+                      data-error-field={`questions[${questionIndex}].variants[${variantIndex}].textQuestion`}
+                    >
                       <label className="block text-sm font-semibold text-[#4B5563]">
                         Pertanyaan <span className="text-[#EF4444]">*</span>
                       </label>
                       <MathEditor
                         key={`${question.id}-${activePackage}-prompt`}
                         value={variant.prompt}
-                        onChange={(v) =>
-                          updateVariant(question.id, (prev) => ({
-                            ...prev,
-                            prompt: v,
+                        onChange={(value) =>
+                          updateVariant(question.id, (current) => ({
+                            ...current,
+                            prompt: value,
                           }))
                         }
                         placeholder="Masukkan teks soal…"
-                        isUploadingImage={uploadMutation.isPending}
-                        onImageUpload={async (file) => {
-                          const formData = new FormData();
-                          formData.append("file", file);
-                          const res =
-                            await uploadMutation.mutateAsync(formData);
-                          showToast.success("Gambar berhasil diunggah");
-                          return res.url;
-                        }}
-                        onImageDelete={async (url) => {
-                          try {
-                            await deleteMutation.mutateAsync(url);
-                          } catch { }
-                        }}
+                        isUploadingImage={isUploadingImage}
+                        onImageUpload={onImageUpload}
+                        onImageDelete={onImageDelete}
                       />
+                      {errors?.textQuestion ? (
+                        <p className="text-xs font-medium text-rose-600">
+                          {errors.textQuestion}
+                        </p>
+                      ) : null}
                     </div>
 
-                    <div className="space-y-2">
-                      <p className="text-sm font-semibold text-[#4B5563]">
-                        Pilihan Jawaban (A – D)
-                      </p>
-                      <div className="space-y-2">
-                        {CHOICE_KEYS.map((key) => {
-                          const isCorrect = variant.correctAnswer === key;
+                    {variant.questionType === "COMPLEX_TRUE_FALSE" ? (
+                      <div
+                        className="space-y-2"
+                        data-error-field={`questions[${questionIndex}].variants[${variantIndex}].statements`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-[#4B5563]">
+                            Pernyataan Benar/Salah
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => addStatement(question.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-lottie-teal/20 bg-lottie-teal/5 px-3 py-1.5 text-xs font-semibold text-lottie-teal"
+                          >
+                            <PlusIcon className="h-3.5 w-3.5" /> Tambah
+                          </button>
+                        </div>
+                        {variant.statements.map((statement, statementIndex) => {
+                          const statementError =
+                            errors?.statements[statementIndex];
                           return (
                             <div
-                              key={key}
+                              key={statement.key}
+                              data-error-field={`questions[${questionIndex}].variants[${variantIndex}].statements[${statementIndex}].statementText`}
+                              className="space-y-2 rounded-2xl border border-[#E5E7EB] p-3"
+                            >
+                              <div className="flex items-start gap-2">
+                                <span className="mt-2 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-semibold text-[#475569]">
+                                  P{statementIndex + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <MathEditor
+                                    key={`${question.id}-${activePackage}-statement-${statement.key}`}
+                                    value={statement.text}
+                                    onChange={(value) =>
+                                      updateStatement(question.id, statement.key, {
+                                        text: value,
+                                      })
+                                    }
+                                    placeholder={`Pernyataan ${statementIndex + 1}…`}
+                                    isUploadingImage={isUploadingImage}
+                                    onImageUpload={onImageUpload}
+                                    onImageDelete={onImageDelete}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    removeStatement(question.id, statement.key)
+                                  }
+                                  disabled={variant.statements.length <= 1}
+                                  className="mt-2 text-rose-500 disabled:cursor-not-allowed disabled:opacity-30"
+                                  aria-label="Hapus pernyataan"
+                                >
+                                  <TrashIcon className="h-4 w-4" />
+                                </button>
+                              </div>
+                              <div
+                                className="flex flex-wrap items-center gap-2"
+                                data-error-field={`questions[${questionIndex}].variants[${variantIndex}].statements[${statementIndex}].isTrue`}
+                              >
+                                <span className="text-xs text-[#6B7280]">
+                                  Kunci:
+                                </span>
+                                {[true, false].map((value) => (
+                                  <button
+                                    key={String(value)}
+                                    type="button"
+                                    onClick={() =>
+                                      updateStatement(question.id, statement.key, {
+                                        isTrue: value,
+                                      })
+                                    }
+                                    className={cn(
+                                      "rounded-lg border px-3 py-1 text-xs font-semibold",
+                                      statement.isTrue === value
+                                        ? "border-lottie-teal bg-lottie-teal text-white"
+                                        : "border-[#D1D5DB] bg-white text-[#4B5563]",
+                                    )}
+                                  >
+                                    {value ? "Benar" : "Salah"}
+                                  </button>
+                                ))}
+                              </div>
+                              {statementError?.text ? (
+                                <p className="text-xs font-medium text-rose-600">
+                                  {statementError.text}
+                                </p>
+                              ) : null}
+                              {statementError?.answer ? (
+                                <p className="text-xs font-medium text-rose-600">
+                                  {statementError.answer}
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                        {errors?.general ? (
+                          <p className="text-xs font-medium text-rose-600">
+                            {errors.general}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div
+                        className="space-y-2"
+                        data-error-field={`questions[${questionIndex}].variants[${variantIndex}].options`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-[#4B5563]">
+                            Pilihan Jawaban (min. 2)
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => addOption(question.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-lottie-teal/20 bg-lottie-teal/5 px-3 py-1.5 text-xs font-semibold text-lottie-teal"
+                          >
+                            <PlusIcon className="h-3.5 w-3.5" /> Tambah opsi
+                          </button>
+                        </div>
+                        {variant.options.map((option, optionIndex) => {
+                          const optionError = errors?.options[optionIndex];
+                          return (
+                            <div
+                              key={option.key}
+                              data-error-field={`questions[${questionIndex}].variants[${variantIndex}].options[${optionIndex}].textAnswer`}
                               className={cn(
-                                "flex items-start gap-3 rounded-2xl border p-3 transition-colors",
-                                isCorrect
+                                "flex items-start gap-3 rounded-2xl border p-3",
+                                option.isCorrect
                                   ? "border-lottie-teal bg-lottie-teal/5"
                                   : "border-[#E5E7EB] bg-white",
                               )}
@@ -784,162 +1156,148 @@ export default function TeacherCreateRemedialContent({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateVariant(question.id, (prev) => ({
-                                    ...prev,
-                                    correctAnswer: key,
-                                  }))
+                                  toggleCorrect(question.id, option.key)
                                 }
                                 className={cn(
-                                  "mt-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-sm font-bold transition",
-                                  isCorrect
+                                  "mt-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold",
+                                  option.isCorrect
                                     ? "border-lottie-teal bg-lottie-teal text-white"
-                                    : "border-[#D1D5DB] text-[#9CA3AF] hover:border-[#9CA3AF]",
+                                    : "border-[#D1D5DB] text-[#9CA3AF]",
                                 )}
+                                aria-label={`Tandai jawaban ${labelForOption(optionIndex)}`}
                               >
-                                {key}
+                                {option.isCorrect
+                                  ? "✓"
+                                  : labelForOption(optionIndex)}
                               </button>
                               <div className="min-w-0 flex-1">
+                                <div className="mb-1 text-xs font-semibold text-[#6B7280]">
+                                  Opsi {labelForOption(optionIndex)}
+                                </div>
                                 <MathEditor
-                                  key={`${question.id}-${activePackage}-option-${key}`}
-                                  value={variant.options[key].text}
-                                  onChange={(v) =>
-                                    updateVariant(question.id, (prev) => ({
-                                      ...prev,
-                                      options: {
-                                        ...prev.options,
-                                        [key]: {
-                                          ...prev.options[key],
-                                          text: v,
-                                        },
-                                      },
-                                    }))
+                                  key={`${question.id}-${activePackage}-option-${option.key}`}
+                                  value={option.text}
+                                  onChange={(value) =>
+                                    updateOption(question.id, option.key, {
+                                      text: value,
+                                    })
                                   }
-                                  placeholder={`Jawaban ${key}…`}
-                                  isUploadingImage={uploadMutation.isPending}
-                                  onImageUpload={async (file) => {
-                                    const formData = new FormData();
-                                    formData.append("file", file);
-                                    const res =
-                                      await uploadMutation.mutateAsync(
-                                        formData,
-                                      );
-                                    showToast.success(
-                                      "Gambar berhasil diunggah",
-                                    );
-                                    return res.url;
-                                  }}
-                                  onImageDelete={async (url) => {
-                                    try {
-                                      await deleteMutation.mutateAsync(url);
-                                    } catch { }
-                                  }}
+                                  placeholder={`Jawaban ${labelForOption(optionIndex)}…`}
+                                  isUploadingImage={isUploadingImage}
+                                  onImageUpload={onImageUpload}
+                                  onImageDelete={onImageDelete}
                                 />
+                                {optionError ? (
+                                  <p className="mt-1 text-xs font-medium text-rose-600">
+                                    {optionError}
+                                  </p>
+                                ) : null}
                               </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  removeOption(question.id, option.key)
+                                }
+                                disabled={variant.options.length <= 2}
+                                className="mt-2 text-rose-500 disabled:cursor-not-allowed disabled:opacity-30"
+                                aria-label="Hapus opsi"
+                              >
+                                <TrashIcon className="h-4 w-4" />
+                              </button>
                             </div>
                           );
                         })}
-                        {(activePackage === "A" || activePackage === "B") && (
-                          <>
-                            <div className="space-y-1.5 pt-4">
-                              <label className="block text-sm font-semibold text-[#4B5563]">
-                                Pembahasan <span className="text-[#EF4444]">*</span>
-                              </label>
-                              <MathEditor
-                                key={`${question.id}-${activePackage}-pembahasan`}
-                                value={variant.pembahasan}
-                                onChange={(v) =>
-                                  updateVariant(question.id, (prev) => ({
-                                    ...prev,
-                                    pembahasan: v,
-                                  }))
-                                }
-                                placeholder="Tuliskan pembahasan…"
-                                isUploadingImage={uploadMutation.isPending}
-                                onImageUpload={async (file) => {
-                                  const formData = new FormData();
-                                  formData.append("file", file);
-                                  const res =
-                                    await uploadMutation.mutateAsync(formData);
-                                  showToast.success("Gambar berhasil diunggah");
-                                  return res.url;
-                                }}
-                                onImageDelete={async (url) => {
-                                  try {
-                                    await deleteMutation.mutateAsync(url);
-                                  } catch { }
-                                }}
-                              />
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <label className="block text-sm font-semibold text-[#4B5563]">
-                                Video Pembahasan (URL){" "}
-                                <span className="text-[#EF4444]">*</span>
-                              </label>
-                              <input
-                                type="url"
-                                value={variant.videoUrl}
-                                onChange={(e) =>
-                                  updateVariant(question.id, (prev) => ({
-                                    ...prev,
-                                    videoUrl: e.target.value,
-                                  }))
-                                }
-                                placeholder="https://youtube.com/watch?v=..."
-                                className="w-full rounded-2xl border border-[#D1D5DB] px-4 py-3 text-sm outline-none transition placeholder:text-[#9CA3AF] focus:border-lottie-teal focus:ring-2 focus:ring-lottie-mint-glow/50"
-                              />
-                              {(() => {
-                                const embed = getYouTubeEmbedUrl(variant.videoUrl);
-                                if (!embed) return null;
-                                return (
-                                  <div className="overflow-hidden rounded-2xl border border-[#E5E7EB]">
-                                    <iframe
-                                      src={embed}
-                                      title="Video Pembahasan"
-                                      className="w-full aspect-video"
-                                      allowFullScreen
-                                    />
-                                  </div>
-                                );
-                              })()}
-                            </div>
-                          </>
-                        )}
+                        {errors?.general ? (
+                          <p className="text-xs font-medium text-rose-600">
+                            {errors.general}
+                          </p>
+                        ) : null}
                       </div>
-                    </div>
+                    )}
 
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => removeQuestion(question.id)}
-                        className="inline-flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm font-semibold text-[#DC2626] transition hover:bg-[#FEE2E2]"
-                      >
-                        <TrashIcon className="h-4 w-4" /> Hapus Soal (Seluruh
-                        Paket)
-                      </button>
-                    </div>
+                    {(activePackage === "A" || activePackage === "B") && (
+                      <>
+                        <div className="space-y-1.5">
+                          <label className="block text-sm font-semibold text-[#4B5563]">
+                            Pembahasan
+                          </label>
+                          <MathEditor
+                            key={`${question.id}-${activePackage}-pembahasan`}
+                            value={variant.pembahasan}
+                            onChange={(value) =>
+                              updateVariant(question.id, (current) => ({
+                                ...current,
+                                pembahasan: value,
+                              }))
+                            }
+                            placeholder="Tuliskan pembahasan…"
+                            isUploadingImage={isUploadingImage}
+                            onImageUpload={onImageUpload}
+                            onImageDelete={onImageDelete}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="block text-sm font-semibold text-[#4B5563]">
+                            Video Pembahasan (URL)
+                          </label>
+                          <input
+                            type="url"
+                            value={variant.videoUrl}
+                            onChange={(event) =>
+                              updateVariant(question.id, (current) => ({
+                                ...current,
+                                videoUrl: event.target.value,
+                              }))
+                            }
+                            placeholder="https://youtube.com/watch?v=..."
+                            className={inputClass}
+                          />
+                        </div>
+                      </>
+                    )}
+
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] pt-4">
+                    <button
+                      type="button"
+                      onClick={() => goToQuestion(questionIndex - 1)}
+                      disabled={questionIndex === 0}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                    >
+                      <ChevronLeftIcon className="h-4 w-4" /> Sebelumnya
+                    </button>
+                    <p className="text-xs font-medium text-[#9CA3AF]">
+                      Soal {questionIndex + 1} dari {questions.length}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => goToQuestion(questionIndex + 1)}
+                      disabled={questionIndex === questions.length - 1}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] px-4 py-2.5 text-sm font-semibold text-[#6B7280] disabled:opacity-40"
+                    >
+                      Selanjutnya <ChevronLeftIcon className="h-4 w-4 rotate-180" />
+                    </button>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                </article>
+              );
+            })}
 
-          <button
-            type="button"
-            onClick={addQuestion}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-lottie-teal/30 bg-lottie-teal/5 py-3 text-sm font-semibold text-lottie-teal transition hover:bg-lottie-teal/10 cursor-pointer"
-          >
-            <PlusIcon className="h-4 w-4" /> Tambah Soal Baru
-          </button>
+            <button
+              type="button"
+              onClick={addQuestion}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-lottie-teal/40 px-6 py-3 text-sm font-semibold text-lottie-teal"
+            >
+              <PlusIcon className="h-5 w-5" /> Tambah Soal Baru
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* Footer */}
       <div className="flex flex-wrap items-center justify-end gap-3 getmath-card px-6 py-4">
         <button
           type="button"
           onClick={() => router.push(`${basePath}/manage-remedial`)}
-          className="rounded-2xl px-8 py-2.5 text-sm font-semibold btn-secondary-subtle cursor-pointer"
+          className="rounded-2xl px-8 py-2.5 text-sm font-semibold btn-secondary-subtle"
         >
           Batal
         </button>
@@ -947,7 +1305,7 @@ export default function TeacherCreateRemedialContent({
           type="button"
           onClick={handleSave}
           disabled={isSaving}
-          className="rounded-2xl px-8 py-2.5 text-sm font-semibold bg-lottie-teal hover:bg-lottie-teal/90 duration-200 text-white font-semibold disabled:opacity-60 cursor-pointer"
+          className="rounded-2xl bg-lottie-teal px-8 py-2.5 text-sm font-semibold text-white transition hover:bg-lottie-teal/90 disabled:opacity-60"
         >
           {isSaving
             ? "Menyimpan…"
@@ -956,6 +1314,37 @@ export default function TeacherCreateRemedialContent({
               : "Simpan & Lihat Preview"}
         </button>
       </div>
+
+      <Modal
+        isOpen={Boolean(lockMessage)}
+        onClose={() => setLockMessage(null)}
+        title="Struktur Tes Terkunci"
+        size="sm"
+      >
+        <p className="text-sm leading-6 text-[#4B5563]">{lockMessage}</p>
+        <p className="mt-2 text-xs leading-5 text-[#6B7280]">
+          Soal dan durasi tidak dapat diubah karena sudah ada siswa yang
+          mengerjakan. Metadata seperti judul, deskripsi, dan KKM masih dapat
+          disimpan.
+        </p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setLockMessage(null)}
+            className="rounded-xl border border-[#E5E7EB] px-4 py-2 text-sm font-medium text-[#6B7280]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={saveMetadataOnly}
+            disabled={updateMutation.isPending}
+            className="rounded-xl bg-lottie-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            Simpan Metadata Saja
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

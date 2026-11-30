@@ -556,18 +556,54 @@ const translateEmotion = (emotion: string | null | undefined): string => {
   }
 };
 
-const renderAnswerCell = (cell: IRemedialAnswerCell | null | undefined) => {
+const formatStatementAnswers = (
+  answers: Array<{
+    orderNumber: number;
+    studentAnswer: boolean | null;
+    isCorrect: boolean;
+  }>,
+) =>
+  answers
+    .sort((left, right) => left.orderNumber - right.orderNumber)
+    .map(
+      (answer) =>
+        `P${answer.orderNumber}:${
+          answer.studentAnswer === true
+            ? "B"
+            : answer.studentAnswer === false
+              ? "S"
+              : "-"
+        }${answer.isCorrect ? "✓" : "✗"}`,
+    )
+    .join(", ");
+
+const renderAnswerCell = (
+  cell: IRemedialAnswerCell | null | undefined,
+  answerKey?: string,
+) => {
   if (!cell) return <span className="text-lottie-zinc-300">-</span>;
   const option = cell.selectedOption ?? "Kosong";
   return (
-    <span
-      className={cn(
-        "font-semibold text-[11px]",
-        cell.isCorrect ? "text-emerald-600" : "text-rose-600",
-      )}
-    >
-      {option} ({cell.isCorrect ? "BENAR" : "SALAH"})
-    </span>
+    <div className="space-y-0.5">
+      <div
+        className={cn(
+          "font-semibold text-[11px]",
+          cell.isCorrect ? "text-emerald-600" : "text-rose-600",
+        )}
+      >
+        {option} ({cell.isCorrect ? "BENAR" : "SALAH"})
+      </div>
+      {cell.statementAnswers?.length ? (
+        <p className="text-[10px] text-lottie-zinc-500">
+          {formatStatementAnswers(cell.statementAnswers)}
+        </p>
+      ) : null}
+      {answerKey ? (
+        <p className="text-[10px] font-medium text-emerald-700">
+          Kunci: {answerKey}
+        </p>
+      ) : null}
+    </div>
   );
 };
 
@@ -666,6 +702,7 @@ function DiagnosticAccordionContent({
             <tr>
               <th className="px-4 py-3 text-center w-[100px]">No Soal</th>
               <th className="px-4 py-3 border-l border-lottie-mist">Jawaban Siswa</th>
+              <th className="px-4 py-3 border-l border-lottie-mist">Kunci</th>
               <th className="px-4 py-3 border-l border-lottie-mist text-center w-[150px]">Status</th>
             </tr>
           </thead>
@@ -679,7 +716,17 @@ function DiagnosticAccordionContent({
                   {row.questionNumber}
                 </td>
                 <td className="px-4 py-3 border-l border-lottie-mist text-lottie-zinc-700 font-semibold font-mono">
-                  {row.answer?.selectedOption ?? "Kosong"}
+                  <div>
+                    {row.answer ? (row.answer.selectedOption ?? "Kosong") : "-"}
+                  </div>
+                  {row.answer?.statementAnswers?.length ? (
+                    <p className="mt-1 text-[10px] font-normal text-lottie-zinc-500">
+                      {formatStatementAnswers(row.answer.statementAnswers)}
+                    </p>
+                  ) : null}
+                </td>
+                <td className="px-4 py-3 border-l border-lottie-mist text-emerald-700 font-semibold font-mono">
+                  {row.answerKeyDisplay ?? "-"}
                 </td>
                 <td className="px-4 py-3 border-l border-lottie-mist text-center">
                   <span
@@ -872,13 +919,22 @@ function DiagnosticAccordionContent({
 
                       {/* Jawaban */}
                       <td className="px-3 py-3 text-center border-l border-lottie-mist">
-                        {renderAnswerCell(row.packages.a)}
+                        {renderAnswerCell(
+                          row.packages.a,
+                          row.variants?.a?.answerKeyDisplay,
+                        )}
                       </td>
                       <td className="px-3 py-3 text-center">
-                        {renderAnswerCell(row.packages.b)}
+                        {renderAnswerCell(
+                          row.packages.b,
+                          row.variants?.b?.answerKeyDisplay,
+                        )}
                       </td>
                       <td className="px-3 py-3 text-center">
-                        {renderAnswerCell(row.packages.c)}
+                        {renderAnswerCell(
+                          row.packages.c,
+                          row.variants?.c?.answerKeyDisplay,
+                        )}
                       </td>
 
                       {/* Durasi Soal */}

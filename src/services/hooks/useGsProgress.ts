@@ -11,6 +11,10 @@ import { queryKeys } from "@/libs/api";
 import { gsGet, gsPost, gsPut, gsDel } from "@/libs/api/gsAction";
 import { gsLogger } from "@/utils/logger";
 import type { EmotionInput } from "@/libs/emotion/types";
+import type {
+  QuestionType,
+  StatementAnswerInput,
+} from "@/types/flexibleOption";
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -49,7 +53,9 @@ export interface ModuleProgressResponse {
 
 export interface TestAttemptAnswer {
   testQuestionId: string;
-  selectedOptionId: string | null;
+  selectedOptionId?: string | null;
+  selectedOptionIds?: string[];
+  statementAnswers?: StatementAnswerInput[];
 }
 
 // Returned by GET /test-attempts/me (DiagnosticAttemptItem from backend)
@@ -62,6 +68,30 @@ export interface DiagnosticAttemptItem {
   completedAt?: string;
 }
 
+export interface StartTestOption {
+  id: string;
+  orderNumber?: number;
+  option: string;
+  textAnswer: string | null;
+  imageAnswerUrl?: string | null;
+}
+
+export interface StartTestStatement {
+  id: string;
+  orderNumber?: number;
+  statementText: string;
+}
+
+export interface StartTestQuestion {
+  id: string;
+  questionNumber: number;
+  questionType?: QuestionType;
+  textQuestion: string | null;
+  imageQuestionUrl?: string | null;
+  options: StartTestOption[];
+  statements?: StartTestStatement[];
+}
+
 // Returned by POST /test-attempts/start (StartTestAttemptResult from backend)
 export interface StartTestAttemptResult {
   attemptId: string;
@@ -72,18 +102,11 @@ export interface StartTestAttemptResult {
   startedAt: string;
   deadlineAt?: string;
   remainingSeconds?: number;
-  questions: Array<{
-    id: string;
-    questionNumber: number;
-    textQuestion: string | null;
-    imageQuestionUrl: string | null;
-    options: Array<{
-      id: string;
-      option: string;
-      textAnswer: string | null;
-      imageAnswerUrl: string | null;
-    }>;
-  }>;
+  isTestExpired?: boolean;
+  canSubmit?: boolean;
+  autoSubmitRequired?: boolean;
+  message?: string;
+  questions: StartTestQuestion[];
 }
 
 export interface StartTestAttemptInput {
@@ -102,7 +125,7 @@ export interface SubmitTestAttemptResult {
   isPassed: boolean;
   totalQuestions: number;
   correctAnswers: number;
-  remainingAttempts: number;
+  remainingAttempts?: number;
   completedAt: string;
 }
 
@@ -110,18 +133,21 @@ export interface SubmitTestAttemptResult {
 
 export interface RemedialOption {
   id: string;
+  orderNumber?: number;
   option: string;
   textAnswer: string | null;
-  imageAnswerUrl: string | null;
+  imageAnswerUrl?: string | null;
 }
 
 export interface RemedialVariant {
   variantId: string;
   questionNumber: number;
   packageLabel: "A" | "B" | "C";
+  questionType?: QuestionType;
   textQuestion: string | null;
-  imageQuestionUrl: string | null;
+  imageQuestionUrl?: string | null;
   options: RemedialOption[];
+  statements?: StartTestStatement[];
 }
 
 export interface StartRemedialAttemptResult {
@@ -133,16 +159,29 @@ export interface StartRemedialAttemptResult {
   startedAt: string;
   deadlineAt: string;
   remainingSeconds: number;
+  isTestExpired?: boolean;
+  canSubmit?: boolean;
+  autoSubmitRequired?: boolean;
+  message?: string;
   currentVariant: RemedialVariant | null;
 }
 
 export interface SubmitRemedialVariantInput {
   variantId: string;
-  selectedOptionId: string | null;
+  selectedOptionId?: string | null;
+  selectedOptionIds?: string[];
+  statementAnswers?: StatementAnswerInput[];
   startedAt?: string;
   completedAt?: string;
   emotion?: EmotionInput;
   imageBase64?: string;
+}
+
+export interface SubmitRemedialBulkAnswer {
+  variantId: string;
+  selectedOptionId?: string | null;
+  selectedOptionIds?: string[];
+  statementAnswers?: StatementAnswerInput[];
 }
 
 export interface SubmitRemedialVariantResult {
@@ -164,21 +203,36 @@ export interface SubmitRemedialVariantResult {
   } | null;
 }
 
-export interface DiagnosticAnswerReviewQuestion {
+export interface ReviewOption extends StartTestOption {
+  isCorrect: boolean;
+}
+
+export interface ReviewStatement extends StartTestStatement {
+  isTrue: boolean;
+}
+
+export interface StoredStatementAnswer {
+  statementId: string;
+  answer: boolean;
+}
+
+export interface ReviewBase {
+  questionType?: QuestionType;
+  textQuestion?: string | null;
+  imageQuestionUrl?: string | null;
+  options: ReviewOption[];
+  statements?: ReviewStatement[];
+  selectedOptionId?: string | null;
+  selectedOptionIds?: string[];
+  statementAnswers?: StoredStatementAnswer[];
+  isCorrect: boolean;
+  correctOptionId?: string | null;
+  correctOptionIds?: string[];
+}
+
+export interface DiagnosticAnswerReviewQuestion extends ReviewBase {
   id: string;
   questionNumber: number;
-  textQuestion: string | null;
-  imageQuestionUrl?: string | null;
-  options: Array<{
-    id: string;
-    option: string;
-    textAnswer: string | null;
-    isCorrect: boolean;
-    imageAnswerUrl?: string | null;
-  }>;
-  selectedOptionId: string | null;
-  isCorrect: boolean;
-  correctOptionId: string | null;
 }
 
 export interface DiagnosticAnswersReviewResponse {
@@ -195,21 +249,9 @@ export interface DiagnosticAnswersReviewResponse {
   questions: DiagnosticAnswerReviewQuestion[];
 }
 
-export interface RemedialAnswerReviewVariant {
+export interface RemedialAnswerReviewVariant extends ReviewBase {
   id: string;
   packageLabel: "A" | "B" | "C";
-  textQuestion: string | null;
-  imageQuestionUrl?: string | null;
-  options: Array<{
-    id: string;
-    option: string;
-    textAnswer: string | null;
-    isCorrect: boolean;
-    imageAnswerUrl?: string | null;
-  }>;
-  selectedOptionId: string | null;
-  isCorrect: boolean;
-  correctOptionId: string | null;
 }
 
 export interface RemedialAnswerReviewQuestion {
@@ -630,10 +672,7 @@ export function useSubmitRemedialBulk(courseModuleId: string) {
     }: {
       remedialAttemptId: string;
       input: {
-        answers: Array<{
-          variantId: string;
-          selectedOptionId?: string | null;
-        }>;
+        answers: SubmitRemedialBulkAnswer[];
       };
     }) => {
       gsLogger.request(

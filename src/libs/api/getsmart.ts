@@ -18,7 +18,7 @@
  * 5. Jika refresh gagal → hapus semua token (session habis)
  */
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { gsLogger } from "@/utils/logger";
 
@@ -65,6 +65,7 @@ const COOKIE_TTL = {
 export type { GsApiResponse, GsFetchResult } from "./getsmart.types";
 import {
   GsApiError as GsApiErrorClass,
+  type GsApiErrors,
   type GsApiResponse,
   type GsFetchResult,
 } from "./getsmart.types";
@@ -421,15 +422,17 @@ async function coreFetch<T>(
 
     if (!retryRes.ok) {
       let message = `Request failed with status ${retryRes.status}`;
-      let errors: Record<string, string[]> | undefined;
+      let errors: GsApiErrors | undefined;
+      let data: unknown;
       try {
         const errJson = await retryRes.json();
         if (errJson?.message) message = errJson.message;
         if (errJson?.errors) errors = errJson.errors;
+        if (errJson?.data !== undefined) data = errJson.data;
       } catch {
         /* ignore */
       }
-      return { ok: false, message, status: retryRes.status, errors };
+      return { ok: false, message, status: retryRes.status, errors, data };
     }
 
     const retryJson: GsApiResponse<T> = await retryRes.json();
@@ -445,12 +448,14 @@ async function coreFetch<T>(
   // ── Error Handling ────────────────────────────────────────────────────────
   if (!res.ok) {
     let message = `Request failed with status ${res.status}`;
-    let errors: Record<string, string[]> | undefined;
+    let errors: GsApiErrors | undefined;
+    let data: unknown;
 
     try {
       const errJson = await res.json();
       if (errJson?.message) message = errJson.message;
       if (errJson?.errors) errors = errJson.errors;
+      if (errJson?.data !== undefined) data = errJson.data;
     } catch {
       /* ignore */
     }
@@ -459,9 +464,9 @@ async function coreFetch<T>(
       method,
       endpoint,
       status: res.status,
-      response: { message, errors },
+      response: { message, errors, data },
     });
-    return { ok: false, message, status: res.status, errors };
+    return { ok: false, message, status: res.status, errors, data };
   }
 
   const json: GsApiResponse<T> = await res.json();
@@ -494,6 +499,22 @@ export async function gsRequest<T>(
 }
 
 // ─── Convenience Methods ──────────────────────────────────────────────────────
+
+export async function gsTkaRequest<T>(
+  path: string,
+  config: GsRequestConfig = {},
+): Promise<GsFetchResult<T>> {
+  const requestHeaders = await headers();
+  const userAgent = requestHeaders.get("user-agent") ?? undefined;
+
+  return gsRequest<T>(path, {
+    ...config,
+    headers: {
+      ...(config.headers ?? {}),
+      ...(userAgent ? { "User-Agent": userAgent } : {}),
+    },
+  });
+}
 
 /** GET terproteksi */
 export async function gsGet<T>(

@@ -25,6 +25,7 @@ import {
   gsPublicGet as _gsPublicGet,
   gsPublicPost as _gsPublicPost,
   gsRequest as _gsRequest,
+  gsTkaRequest as _gsTkaRequest,
   gsPublicRequest as _gsPublicRequest,
   gsUploadFile as _gsUploadFile,
   gsDeleteFile as _gsDeleteFile,
@@ -37,7 +38,12 @@ import type { GsFetchResult } from "./getsmart.types";
 /** Unwrap GsFetchResult — throw Error client-side jika gagal */
 function unwrap<T>(result: GsFetchResult<T>): T {
   if (!result.ok) {
-    throw new GsApiError(result.message, result.status, result.errors);
+    throw new GsApiError(
+      result.message,
+      result.status,
+      result.errors,
+      result.data,
+    );
   }
   return result.data;
 }
@@ -72,6 +78,24 @@ export async function gsRequest<T>(
   config?: GsRequestConfig,
 ): Promise<T> {
   return unwrap(await _gsRequest<T>(path, config));
+}
+
+export async function gsTkaRequest<T>(
+  path: string,
+  config: GsRequestConfig,
+): Promise<T> {
+  const userAgent =
+    typeof navigator !== "undefined" ? navigator.userAgent : undefined;
+
+  return unwrap(
+    await _gsTkaRequest<T>(path, {
+      ...config,
+      headers: {
+        ...(config.headers ?? {}),
+        ...(userAgent ? { "User-Agent": userAgent } : {}),
+      },
+    }),
+  );
 }
 
 export async function gsUploadFile(formData: FormData): Promise<{ url: string }> {
