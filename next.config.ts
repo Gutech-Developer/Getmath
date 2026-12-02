@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
     const backendHost = apiUrl
       ? apiUrl.replace(/\/api\/?$/, "")
       : process.env.NODE_ENV === "production"
-        ? "http://getsmart-api-go:5000"
+        ? "http://getsmart-api-go-production:5000"
         : "http://localhost:5000";
 
     return [
