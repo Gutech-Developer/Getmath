@@ -6,6 +6,11 @@ const nextConfig: NextConfig = {
   // yang membundle hanya runtime deps yang dipakai, image jadi kecil.
   output: "standalone",
   reactCompiler: true,
+  experimental: {
+    serverActions: {
+      bodySizeLimit: "11mb",
+    },
+  },
   async rewrites() {
     const apiUrl =
       process.env.GETSMART_API_URL ||
