@@ -1,9 +1,12 @@
 import type { EmotionInput } from "@/libs/emotion/types";
 import type {
+  TKAAnalyticsExportQuery,
   TKAQuestionInput,
   TKAQuestionType,
   TKAStatus,
+  TKASubmissionType,
 } from "@/types/tka";
+import { formatDiagnosticTime } from "./classDiagnosis";
 
 const DISALLOWED_MOBILE_UA_TOKENS = [
   "iphone",
@@ -33,6 +36,34 @@ export function isTkaDeviceBlockedMessage(
 
 export function formatTkaNumber(value: number, digits = 2): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(digits);
+}
+
+export function formatTkaDurationMs(durationMs?: number | null): string {
+  if (durationMs === undefined || durationMs === null) return "-";
+  return formatDiagnosticTime(Math.max(0, Math.round(durationMs / 1000)));
+}
+
+export function getTkaSubmissionTypeLabel(
+  submissionType?: TKASubmissionType | null,
+): string {
+  if (submissionType === "MANUAL") return "Manual";
+  if (submissionType === "AUTO_TIMEOUT") return "Otomatis (Waktu Habis)";
+  return "-";
+}
+
+export function buildTkaAnalyticsExportQuery(
+  params?: TKAAnalyticsExportQuery,
+): string {
+  if (!params) return "";
+  const searchParams = new URLSearchParams();
+  if (params.status && params.status !== "ALL") {
+    searchParams.set("status", params.status);
+  }
+  if (params.search?.trim()) {
+    searchParams.set("search", params.search.trim());
+  }
+  const queryString = searchParams.toString();
+  return queryString ? `?${queryString}` : "";
 }
 
 export function getScoreBucketLabel(

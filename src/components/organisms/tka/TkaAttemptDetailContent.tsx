@@ -14,7 +14,9 @@ import LADDonutChart, {
 import { useTkaAttemptDetail } from "@/services";
 import {
   formatTkaDateTime,
+  formatTkaDurationMs,
   formatTkaNumber,
+  getTkaSubmissionTypeLabel,
 } from "@/utils/tka";
 
 export default function TkaAttemptDetailContent({
@@ -87,7 +89,7 @@ export default function TkaAttemptDetailContent({
         <p className="mt-1 text-sm text-[#9CA3AF]">{data.testTitle}</p>
       </header>
 
-      <div className="getmath-card grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="getmath-card grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-3">
         <div>
           <p className="text-xs text-[#9CA3AF]">Siswa</p>
           <p className="mt-1 text-sm font-semibold text-[#111827]">
@@ -111,6 +113,18 @@ export default function TkaAttemptDetailContent({
           <p className="text-xs text-[#9CA3AF]">Skor</p>
           <p className="mt-1 text-sm font-semibold text-[#111827]">
             {data.score === undefined ? "-" : formatTkaNumber(data.score)}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-[#9CA3AF]">Dijawab</p>
+          <p className="mt-1 text-sm font-semibold text-[#111827]">
+            {data.answeredCount}/{data.totalQuestions}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-[#9CA3AF]">Durasi</p>
+          <p className="mt-1 text-sm font-semibold text-[#111827]">
+            {formatTkaDurationMs(data.durationMs)}
           </p>
         </div>
         <div>
@@ -306,6 +320,12 @@ export default function TkaAttemptDetailContent({
               <span>Kosong</span>
               <span className="font-semibold text-[#111827]">
                 {data.unansweredCount}
+              </span>
+            </div>
+            <div className="mt-2 flex justify-between gap-3">
+              <span>Tipe Submit</span>
+              <span className="font-semibold text-[#111827]">
+                {getTkaSubmissionTypeLabel(data.submissionType)}
               </span>
             </div>
           </div>

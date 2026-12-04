@@ -68,27 +68,7 @@ import type { ComponentType, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/libs/api";
-function saveBase64Download(data: {
-  base64: string;
-  contentType: string;
-  filename: string;
-}) {
-  const byteCharacters = atob(data.base64);
-  const byteNumbers = new Array(byteCharacters.length);
-  for (let index = 0; index < byteCharacters.length; index++) {
-    byteNumbers[index] = byteCharacters.charCodeAt(index);
-  }
-  const url = window.URL.createObjectURL(
-    new Blob([new Uint8Array(byteNumbers)], { type: data.contentType }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = data.filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.URL.revokeObjectURL(url);
-}
+import { saveBase64Download } from "@/utils/download";
 
 import type {
   ClassAnalyticsViewType,
@@ -628,28 +608,11 @@ export function BaseLogSection({ courseId }: { courseId: string }) {
     async (format: "excel" | "csv") => {
       setIsExporting(true);
       try {
-        const { base64, contentType, filename } =
-          await exportMutation.mutateAsync({
-            courseId,
-            format,
-          });
-
-        const byteCharacters = atob(base64);
-        const byteNumbers = new Array(byteCharacters.length);
-        for (let i = 0; i < byteCharacters.length; i++) {
-          byteNumbers[i] = byteCharacters.charCodeAt(i);
-        }
-        const byteArray = new Uint8Array(byteNumbers);
-        const blob = new Blob([byteArray], { type: contentType });
-
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.setAttribute("download", filename);
-        document.body.appendChild(link);
-        link.click();
-        link.parentNode?.removeChild(link);
-        window.URL.revokeObjectURL(url);
+        const data = await exportMutation.mutateAsync({
+          courseId,
+          format,
+        });
+        saveBase64Download(data);
 
         showToast.success(
           `Log aktivitas berhasil diunduh (${format.toUpperCase()})`,
@@ -3457,28 +3420,11 @@ function CompactLogSection({ courseId }: { courseId: string }) {
     async (format: "excel" | "csv") => {
       setIsExporting(true);
       try {
-        const { base64, contentType, filename } =
-          await exportMutation.mutateAsync({
-            courseId,
-            format,
-          });
-
-        const byteCharacters = atob(base64);
-        const byteNumbers = new Array(byteCharacters.length);
-        for (let i = 0; i < byteCharacters.length; i++) {
-          byteNumbers[i] = byteCharacters.charCodeAt(i);
-        }
-        const byteArray = new Uint8Array(byteNumbers);
-        const blob = new Blob([byteArray], { type: contentType });
-
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.setAttribute("download", filename);
-        document.body.appendChild(link);
-        link.click();
-        link.parentNode?.removeChild(link);
-        window.URL.revokeObjectURL(url);
+        const data = await exportMutation.mutateAsync({
+          courseId,
+          format,
+        });
+        saveBase64Download(data);
 
         showToast.success(
           `Log aktivitas berhasil diunduh (${format.toUpperCase()})`,

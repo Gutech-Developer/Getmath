@@ -333,6 +333,11 @@ export interface TKAAnalyticsQuery {
   status?: TKAAnalyticsStatusFilter;
 }
 
+export interface TKAAnalyticsExportQuery {
+  search?: string;
+  status?: TKAAnalyticsStatusFilter;
+}
+
 export interface TKAAnalyticsOverview {
   joinedCount: number;
   completedCount: number;
@@ -437,10 +442,12 @@ export interface TKAStudentAttemptDetailResponse {
   status: TKAAttemptStatus;
   startedAt: string;
   completedAt?: string;
+  durationMs?: number;
   submissionType?: TKASubmissionType;
   score?: number;
   totalQuestions: number;
   pointsPerQuestion: number;
+  answeredCount: number;
   correctCount: number;
   wrongCount: number;
   unansweredCount: number;
