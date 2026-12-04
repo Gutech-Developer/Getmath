@@ -29,12 +29,18 @@ import LADDonutChart, {
   type IEmotionSegment,
 } from "@/components/molecules/classroom/LADDonutChart";
 import TkaScoreDistributionChart from "@/components/molecules/tka/TkaScoreDistributionChart";
-import { useDebouncedValue, useTkaAnalytics } from "@/services";
+import { showToast } from "@/libs/toast";
+import {
+  useDebouncedValue,
+  useExportTkaAnalytics,
+  useTkaAnalytics,
+} from "@/services";
 import type {
   TKAAnalyticsStatusFilter,
   TKAAttemptStatus,
 } from "@/types/tka";
-import { formatTkaNumber } from "@/utils/tka";
+import { saveBase64Download } from "@/utils/download";
+import { formatTkaNumber, getTkaSubmissionTypeLabel } from "@/utils/tka";
 
 const STATUS_TABS = [
   { key: "ALL", label: "Semua" },
@@ -68,10 +74,28 @@ export default function TkaAnalyticsContent({
     search: debouncedSearch || undefined,
     status: status === "ALL" ? undefined : status,
   });
+  const exportMutation = useExportTkaAnalytics(testId);
 
   useEffect(() => {
     setPage(1);
   }, [debouncedSearch, status, limit]);
+
+  const handleExport = async () => {
+    try {
+      const file = await exportMutation.mutateAsync({
+        search: debouncedSearch.trim() || undefined,
+        status,
+      });
+      saveBase64Download(file);
+      showToast.success("Laporan hasil jawaban TKA berhasil diunduh");
+    } catch (err) {
+      showToast.error(
+        err instanceof Error
+          ? err.message
+          : "Gagal mengunduh laporan hasil jawaban TKA",
+      );
+    }
+  };
 
   const emotionSegments = useMemo<IEmotionSegment[]>(() => {
     const distribution = data?.emotionAnalytics.distribution;
@@ -129,11 +153,13 @@ export default function TkaAnalyticsContent({
         </div>
         <button
           type="button"
-          disabled
-          title="Segera hadir"
-          className="cursor-not-allowed rounded-2xl border border-[#E5E7EB] px-4 py-3 text-sm font-semibold text-[#9CA3AF]"
+          onClick={handleExport}
+          disabled={exportMutation.isPending}
+          className="rounded-2xl bg-lottie-teal px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          Unduh Hasil (Segera Hadir)
+          {exportMutation.isPending
+            ? "Mengunduh..."
+            : "Unduh Hasil Jawaban TKA"}
         </button>
       </header>
 
@@ -294,8 +320,12 @@ export default function TkaAnalyticsContent({
                 <TableHead>Siswa</TableHead>
                 <TableHead>NIS</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Tipe Submit</TableHead>
                 <TableHead>Skor</TableHead>
                 <TableHead>Dijawab</TableHead>
+                <TableHead>Benar</TableHead>
+                <TableHead>Salah</TableHead>
+                <TableHead>Kosong</TableHead>
                 <TableHead>Emosi</TableHead>
                 <TableHead />
               </TableRow>
@@ -303,7 +333,7 @@ export default function TkaAnalyticsContent({
             <TableBody>
               {data.students.length === 0 && (
                 <TableRow>
-                  <TableCell className="text-center" >
+                  <TableCell className="text-center">
                     Tidak ada siswa pada filter ini.
                   </TableCell>
                 </TableRow>
@@ -327,6 +357,9 @@ export default function TkaAnalyticsContent({
                     </Badge>
                   </TableCell>
                   <TableCell>
+                    {getTkaSubmissionTypeLabel(student.submissionType)}
+                  </TableCell>
+                  <TableCell>
                     {student.score === undefined
                       ? "-"
                       : formatTkaNumber(student.score)}
@@ -334,6 +367,17 @@ export default function TkaAnalyticsContent({
                   <TableCell>
                     {student.answeredCount}/{student.totalQuestions}
                   </TableCell>
+                  <TableCell>
+                    {student.status === "COMPLETED"
+                      ? student.correctCount
+                      : "-"}
+                  </TableCell>
+                  <TableCell>
+                    {student.status === "COMPLETED"
+                      ? student.wrongCount
+                      : "-"}
+                  </TableCell>
+                  <TableCell>{student.unansweredCount}</TableCell>
                   <TableCell>
                     {student.dominantEmotion
                       ? TKA_EMOTION_LABEL[student.dominantEmotion] ??
