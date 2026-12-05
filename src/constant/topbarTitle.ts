@@ -13,6 +13,7 @@ const explicitTopbarTitleMap: Record<string, string> = {
   "/admin/dashboard/manage-remedial": "Kelola Tes Remedial",
   "/admin/dashboard/manage-remedial/create": "Buat Tes Remedial",
   "/admin/dashboard/manage-tka": "Kelola TKA",
+  "/admin/dashboard/jangkauan-sistem": "Jangkauan Sistem",
   "/admin/dashboard/notifikasi": "Notifikasi",
   "/admin/dashboard/profil": "Profil Admin",
   "/parent/dashboard": "Dashboard Orang Tua",

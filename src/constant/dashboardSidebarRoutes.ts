@@ -7,6 +7,7 @@ import NotificationIcon from "@/components/atoms/icons/NotificationIcon";
 import ProfileIcon from "@/components/atoms/icons/ProfileIcon";
 import TrendUpIcon from "@/components/atoms/icons/TrendUpIcon";
 import ThreeUserGroupIcon from "@/components/atoms/icons/ThreeUserGroupIcon";
+import SystemReachIcon from "@/components/atoms/icons/SystemReachIcon";
 import type { UserRole } from "@/types/auth";
 
 export type DashboardSidebarRouteKey =
@@ -25,7 +26,8 @@ export type DashboardSidebarRouteKey =
   | "material management"
   | "test management"
   | "manage-users"
-  | "manage-schools";
+  | "manage-schools"
+  | "jangkauan-sistem";
 
 export interface IDashboardSidebarRouteItem {
   key: DashboardSidebarRouteKey;
@@ -187,6 +189,12 @@ const adminDashboardSidebarInitRoutes: IDashboardSidebarRouteItem[] = [
     href: "/admin/dashboard/manage-tka",
     icon: ClipboardIcon,
   },
+  {
+    key: "jangkauan-sistem",
+    label: "Jangkauan Sistem",
+    href: "/admin/dashboard/jangkauan-sistem",
+    icon: SystemReachIcon,
+  },
 ];
 
 const parentDashboardSidebarInitRoutes: IDashboardSidebarRouteItem[] = [
@@ -283,6 +291,10 @@ export function resolveDashboardSidebarRouteKey(
 
     if (normalizedPathname.includes("/dashboard/manage-schools")) {
       return "manage-schools";
+    }
+
+    if (normalizedPathname.includes("/dashboard/jangkauan-sistem")) {
+      return "jangkauan-sistem";
     }
 
     return "dashboard";
