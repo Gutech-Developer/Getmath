@@ -1,23 +1,49 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import DownloadIcon from "@/components/atoms/icons/DownloadIcon";
 import { Badge } from "@/components/atoms/Badge";
 import {
-  TKA_EMOTION_COLOR,
   TKA_EMOTION_LABEL,
   TKA_QUESTION_TYPE_LABEL,
 } from "@/constant/tka";
 import MathText from "@/components/atoms/MathText";
-import LADDonutChart, {
-  type IEmotionSegment,
-} from "@/components/molecules/classroom/LADDonutChart";
-import { useTkaAttemptDetail } from "@/services";
+import { StatsCard } from "@/components/molecules/cards/StatsCard";
+import TkaTestInfoBanner from "@/components/molecules/tka/TkaTestInfoBanner";
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/molecules/table";
+import { showToast } from "@/libs/toast";
+import {
+  useExportTkaAnalytics,
+  useTkaAttemptDetail,
+  useTkaDetail,
+} from "@/services";
+import { saveBase64Download, saveTextDownload } from "@/utils/download";
+import {
+  buildTkaAttemptCsv,
   formatTkaDateTime,
   formatTkaDurationMs,
   formatTkaNumber,
+  formatTkaNumberList,
+  getTkaEmotionBreakdown,
+  getTkaResponseSummary,
   getTkaSubmissionTypeLabel,
 } from "@/utils/tka";
+
+function buildCsvFilename(studentName: string) {
+  const slug = studentName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `hasil-emosi-${slug || "siswa"}.csv`;
+}
 
 export default function TkaAttemptDetailContent({
   testId,
@@ -31,9 +57,20 @@ export default function TkaAttemptDetailContent({
   const router = useRouter();
   const basePath =
     role === "admin" ? "/admin/dashboard" : "/teacher/dashboard";
+  const [showAllQuestions, setShowAllQuestions] = useState(false);
   const { data, isLoading, isError, error } = useTkaAttemptDetail(
     testId,
     attemptId,
+  );
+  const { data: testDetail } = useTkaDetail(testId);
+  const exportMutation = useExportTkaAnalytics(testId);
+
+  const emotionRows = useMemo(
+    () =>
+      getTkaEmotionBreakdown(data?.emotionSummary.distribution)
+        .filter((row) => row.percentage > 0)
+        .sort((a, b) => b.percentage - a.percentage),
+    [data?.emotionSummary.distribution],
   );
 
   if (isLoading) {
@@ -61,275 +98,319 @@ export default function TkaAttemptDetailContent({
     );
   }
 
-  const emotionSegments: IEmotionSegment[] = Object.entries(
-    data.emotionSummary.distribution,
-  )
-    .filter(([, value]) => value > 0)
-    .map(([label, value]) => ({
-      label: TKA_EMOTION_LABEL[label as keyof typeof TKA_EMOTION_LABEL] ?? label,
-      value: Math.round(value * 10000) / 100,
-      color: TKA_EMOTION_COLOR[label as keyof typeof TKA_EMOTION_COLOR] ?? "#94A3B8",
-    }));
+  const wrongNumbers = data.questions
+    .filter((question) => question.isAnswered && !question.isCorrect)
+    .map((question) => question.questionNumber);
+  const unansweredNumbers = data.questions
+    .filter((question) => !question.isAnswered)
+    .map((question) => question.questionNumber);
+  const visibleQuestions = showAllQuestions
+    ? data.questions
+    : data.questions.slice(0, 4);
+  const totalPoints =
+    data.score ?? data.correctCount * data.pointsPerQuestion;
+  const completionMeta =
+    data.status === "COMPLETED"
+      ? [
+          data.completedAt
+            ? `Selesai ${formatTkaDateTime(data.completedAt)}`
+            : null,
+          data.durationMs !== undefined
+            ? `Durasi ${formatTkaDurationMs(data.durationMs)}`
+            : null,
+          data.submissionType
+            ? getTkaSubmissionTypeLabel(data.submissionType)
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "Sedang mengerjakan";
+
+  const handleExport = async () => {
+    try {
+      const file = await exportMutation.mutateAsync({
+        search: data.nis || data.studentName,
+      });
+      saveBase64Download(file);
+      showToast.success("Hasil jawaban siswa berhasil diunduh");
+    } catch (err) {
+      showToast.error(
+        err instanceof Error ? err.message : "Gagal mengunduh hasil jawaban",
+      );
+    }
+  };
+
+  const handleEmotionExport = () => {
+    saveTextDownload({
+      text: buildTkaAttemptCsv(data),
+      filename: buildCsvFilename(data.studentName),
+      contentType: "text/csv;charset=utf-8",
+    });
+    showToast.success("Hasil jawaban dan ringkasan emosi berhasil diunduh");
+  };
 
   return (
     <section className="w-full space-y-4">
-      <header>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <button
+            type="button"
+            onClick={() =>
+              router.push(`${basePath}/manage-tka/${testId}/analytics`)
+            }
+            className="mb-2 text-sm font-medium text-lottie-teal"
+          >
+            ← Kembali ke analitik
+          </button>
+          <h1 className="text-2xl font-semibold leading-tight text-[#111827]">
+            Detail jawaban siswa
+          </h1>
+          <p className="mt-1 text-sm text-[#9CA3AF]">
+            {data.studentName} · {data.nis ?? "-"} · {data.testTitle} ·{" "}
+            {completionMeta}
+          </p>
+        </div>
         <button
           type="button"
-          onClick={() =>
-            router.push(`${basePath}/manage-tka/${testId}/analytics`)
-          }
-          className="mb-2 text-sm font-medium text-lottie-teal"
+          onClick={handleExport}
+          disabled={exportMutation.isPending}
+          className="inline-flex items-center gap-2 rounded-xl bg-lottie-teal px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          ← Kembali ke analitik
+          <DownloadIcon className="h-4 w-4" />
+          {exportMutation.isPending
+            ? "Mengunduh..."
+            : "Unduh hasil jawaban"}
         </button>
-        <h1 className="text-xl font-semibold leading-tight text-[#111827]">
-          Detail Jawaban Siswa
-        </h1>
-        <p className="mt-1 text-sm text-[#9CA3AF]">{data.testTitle}</p>
       </header>
 
-      <div className="getmath-card grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-3">
-        <div>
-          <p className="text-xs text-[#9CA3AF]">Siswa</p>
-          <p className="mt-1 text-sm font-semibold text-[#111827]">
-            {data.studentName}
-          </p>
-          <p className="text-xs text-[#6B7280]">{data.nis ?? "-"}</p>
+      <TkaTestInfoBanner
+        title={data.testTitle}
+        schoolName={testDetail?.schoolName}
+        schoolYear={testDetail?.schoolYear}
+        totalQuestions={data.totalQuestions}
+        durationMinutes={testDetail?.durationMinutes}
+        pointsPerQuestion={data.pointsPerQuestion}
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatsCard
+          title="Nilai akhir"
+          value={`${data.score === undefined ? "-" : formatTkaNumber(data.score)} / 100`}
+          subtitle={`${data.correctCount} benar × ${formatTkaNumber(data.pointsPerQuestion)} poin`}
+        />
+        <StatsCard
+          title="Terjawab"
+          value={`${data.answeredCount} / ${data.totalQuestions}`}
+          subtitle={`${data.correctCount} benar · ${data.wrongCount} salah`}
+        />
+        <StatsCard
+          title="Tidak dijawab"
+          value={`${data.unansweredCount} soal`}
+          subtitle={
+            unansweredNumbers.length > 0
+              ? `Nomor ${formatTkaNumberList(unansweredNumbers)}`
+              : "Semua soal dijawab"
+          }
+        />
+        <StatsCard
+          title="Penyelesaian"
+          value={
+            data.status === "COMPLETED" ? "Selesai" : "Sedang Mengerjakan"
+          }
+          subtitle={
+            data.status === "COMPLETED"
+              ? "Jawaban telah dikumpulkan"
+              : "Belum dikumpulkan"
+          }
+        />
+      </div>
+
+      <div className="getmath-card p-5">
+        <h2 className="text-base font-semibold text-[#111827]">
+          Respons siswa versus kunci
+        </h2>
+        <div className="mt-3 overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Soal / tipe</TableHead>
+                <TableHead>Respons siswa</TableHead>
+                <TableHead>Kunci</TableHead>
+                <TableHead>Status / skor</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.questions.length === 0 && (
+                <TableRow>
+                  <td
+                    colSpan={4}
+                    className="px-4 py-6 text-center text-sm text-[#9CA3AF]"
+                  >
+                    Belum ada jawaban pada attempt ini.
+                  </td>
+                </TableRow>
+              )}
+              {visibleQuestions.map((question) => {
+                const summary = getTkaResponseSummary(question);
+                return (
+                  <TableRow key={question.questionId}>
+                    <TableCell className="max-w-[340px]">
+                      <p className="font-semibold text-[#111827]">
+                        {question.questionNumber} ·{" "}
+                        {TKA_QUESTION_TYPE_LABEL[question.questionType]}
+                      </p>
+                      <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#9CA3AF]">
+                        <MathText text={question.questionText} />
+                      </div>
+                      {question.isDoubtful && (
+                        <Badge variant="warning" className="mt-1 px-2 py-0.5">
+                          Ragu-ragu
+                        </Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-[240px] text-[#4B5563]">
+                      {summary.studentResponse}
+                    </TableCell>
+                    <TableCell className="max-w-[240px] text-[#4B5563]">
+                      {summary.answerKey}
+                    </TableCell>
+                    <TableCell>
+                      <span
+                        className={
+                          summary.statusLabel === "Benar"
+                            ? "font-medium text-emerald-600"
+                            : summary.statusLabel === "Salah"
+                              ? "font-medium text-rose-600"
+                              : "font-medium text-[#6B7280]"
+                        }
+                      >
+                        {summary.statusLabel} · {summary.scoreLabel}
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </div>
-        <div>
-          <p className="text-xs text-[#9CA3AF]">Status</p>
-          <div className="mt-1">
-            <Badge
-              variant={data.status === "COMPLETED" ? "success" : "warning"}
+
+        <div className="mt-4 rounded-2xl bg-[#F8FAFC] px-4 py-3">
+          <p className="text-sm font-semibold text-[#111827]">
+            Perhitungan skor
+          </p>
+          <p className="mt-1 text-sm leading-6 text-[#4B5563]">
+            {data.correctCount} benar ×{" "}
+            {formatTkaNumber(data.pointsPerQuestion)} ={" "}
+            {formatTkaNumber(totalPoints)}. Soal salah:{" "}
+            {formatTkaNumberList(wrongNumbers)}; soal kosong:{" "}
+            {formatTkaNumberList(unansweredNumbers)}. MCMA dan Benar/Salah
+            Kompleks tidak diberi poin parsial.
+          </p>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#9CA3AF]">
+            Cuplikan {Math.min(4, data.questions.length)} dari{" "}
+            {data.questions.length} respons
+          </p>
+          {data.questions.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllQuestions((current) => !current)}
+              className="rounded-xl border border-[#E5E7EB] px-3 py-2 text-xs font-semibold text-[#4B5563] transition hover:bg-[#F8FAFC]"
             >
-              {data.status === "COMPLETED"
-                ? "Selesai"
-                : "Sedang Mengerjakan"}
-            </Badge>
-          </div>
-        </div>
-        <div>
-          <p className="text-xs text-[#9CA3AF]">Skor</p>
-          <p className="mt-1 text-sm font-semibold text-[#111827]">
-            {data.score === undefined ? "-" : formatTkaNumber(data.score)}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[#9CA3AF]">Dijawab</p>
-          <p className="mt-1 text-sm font-semibold text-[#111827]">
-            {data.answeredCount}/{data.totalQuestions}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[#9CA3AF]">Durasi</p>
-          <p className="mt-1 text-sm font-semibold text-[#111827]">
-            {formatTkaDurationMs(data.durationMs)}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[#9CA3AF]">Waktu</p>
-          <p className="mt-1 text-xs font-semibold text-[#111827]">
-            {formatTkaDateTime(data.startedAt)}
-          </p>
-          <p className="text-xs text-[#6B7280]">
-            {data.completedAt
-              ? formatTkaDateTime(data.completedAt)
-              : "Belum selesai"}
-          </p>
+              {showAllQuestions ? "Ringkas respons" : "Lihat seluruh respons"}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-3">
-          {data.questions.map((question) => {
-            const selected = new Set(question.selectedOptionIds);
-            const statementMap = Object.fromEntries(
-              question.statementAnswers.map((entry) => [
-                entry.statementId,
-                entry.isTrue,
-              ]),
-            );
-
-            return (
-              <article key={question.questionId} className="getmath-card p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-lottie-teal text-sm font-semibold text-white">
-                      {question.questionNumber}
-                    </span>
-                    <div>
-                      <p className="text-xs text-[#9CA3AF]">
-                        {TKA_QUESTION_TYPE_LABEL[question.questionType]}
-                      </p>
-                      <div className="text-sm font-medium leading-6 text-[#0F172A]">
-                        <MathText text={question.questionText} />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {question.isDoubtful && (
-                      <Badge variant="warning">Ragu-ragu</Badge>
-                    )}
-                    <Badge
-                      variant={
-                        !question.isAnswered
-                          ? "info"
-                          : question.isCorrect
-                            ? "success"
-                            : "error"
-                      }
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+        <div className="getmath-card p-5">
+          <h2 className="text-base font-semibold text-[#111827]">
+            Ringkasan emosi CV
+          </h2>
+          <p className="mt-1 text-xs text-[#9CA3AF]">
+            Hasil deteksi sistem
+          </p>
+          <div className="mt-3">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Label deteksi</TableHead>
+                  <TableHead className="text-right">Proporsi</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {emotionRows.length === 0 && (
+                  <TableRow>
+                    <td
+                      colSpan={2}
+                      className="px-4 py-6 text-center text-sm text-[#9CA3AF]"
                     >
-                      {!question.isAnswered
-                        ? "Kosong"
-                        : question.isCorrect
-                          ? "Benar"
-                          : "Salah"}
-                    </Badge>
-                    <span className="text-xs text-[#6B7280]">
-                      {question.pointsEarned}/{question.maxPoints}
-                    </span>
-                  </div>
-                </div>
-
-                {question.questionType === "COMPLEX_TRUE_FALSE" ? (
-                  <div className="mt-4 overflow-x-auto rounded-xl border border-[#E5E7EB]">
-                    <table className="w-full min-w-[560px] text-sm">
-                      <thead className="bg-[#F8FAFC] text-left text-xs uppercase tracking-wide text-[#64748B]">
-                        <tr>
-                          <th className="px-3 py-2 font-semibold">Pernyataan</th>
-                          <th className="px-3 py-2 font-semibold">Jawaban</th>
-                          <th className="px-3 py-2 font-semibold">Kunci</th>
-                          <th className="px-3 py-2 font-semibold">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(question.statements ?? []).map((statement) => {
-                          const answer = statementMap[statement.id];
-                          const isCorrectAnswer =
-                            answer !== undefined && answer === statement.isTrue;
-                          return (
-                            <tr
-                              key={statement.id}
-                              className={`border-t border-[#E5E7EB] ${
-                                answer === undefined
-                                  ? "bg-[#F8FAFC]"
-                                  : isCorrectAnswer
-                                    ? "bg-emerald-50"
-                                    : "bg-rose-50"
-                              }`}
-                            >
-                              <td className="px-3 py-2 text-[#334155]">
-                                <MathText text={statement.statementText} />
-                              </td>
-                              <td className="px-3 py-2">
-                                {answer === undefined
-                                  ? "Kosong"
-                                  : answer
-                                    ? "Benar"
-                                    : "Salah"}
-                              </td>
-                              <td className="px-3 py-2">
-                                {statement.isTrue ? "Benar" : "Salah"}
-                              </td>
-                              <td className="px-3 py-2">
-                                {answer === undefined
-                                  ? "-"
-                                  : isCorrectAnswer
-                                    ? "Tepat"
-                                    : "Tidak Tepat"}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="mt-4 space-y-2">
-                    {(question.options ?? []).map((option) => {
-                      const isSelected = selected.has(option.id);
-                      const isCorrect = option.isCorrect;
-                      return (
-                        <div
-                          key={option.id}
-                          className={`rounded-xl border px-3 py-2 text-sm ${
-                            isSelected && isCorrect
-                              ? "border-emerald-200 bg-emerald-50"
-                              : isSelected
-                                ? "border-rose-200 bg-rose-50"
-                                : isCorrect
-                                  ? "border-emerald-200 bg-emerald-50/50"
-                                  : "border-[#E5E7EB] bg-white"
-                          }`}
-                        >
-                          <div className="flex items-start gap-2">
-                            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-semibold text-[#475569]">
-                              {option.label}
-                            </span>
-                            <div className="flex-1">
-                              <MathText text={option.optionText} />
-                            </div>
-                            <span className="text-xs font-semibold text-[#6B7280]">
-                              {isSelected ? "Dipilih" : ""}
-                              {isCorrect ? " · Kunci" : ""}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                      Tidak ada data emosi.
+                    </td>
+                  </TableRow>
                 )}
-              </article>
-            );
-          })}
+                {emotionRows.map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell>{TKA_EMOTION_LABEL[row.key]}</TableCell>
+                    <TableCell className="text-right font-semibold">
+                      {formatTkaNumber(row.percentage)}%
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <p className="mt-3 text-xs leading-5 text-[#9CA3AF]">
+            Ringkasan label pada sampel log, bukan diagnosis psikologis atau
+            penilaian kondisi siswa.
+          </p>
         </div>
 
-        <aside className="space-y-3">
-          <div className="getmath-card p-5">
-            <h2 className="text-base font-semibold text-[#111827]">
-              Ringkasan Emosi
-            </h2>
-            <p className="mt-1 text-xs text-[#9CA3AF]">
-              {data.emotionSummary.totalSamples} sampel
-            </p>
-            <LADDonutChart segments={emotionSegments} className="mt-2" />
-            <p className="mt-2 text-sm text-[#4B5563]">
-              Dominan:{" "}
-              <span className="font-semibold text-[#111827]">
-                {TKA_EMOTION_LABEL[data.emotionSummary.dominant] ??
-                  data.emotionSummary.dominant}
-              </span>
-            </p>
+        <div className="getmath-card p-5">
+          <h2 className="text-base font-semibold text-[#111827]">
+            Log emosi selama tes
+          </h2>
+          <div className="mt-3 overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Waktu</TableHead>
+                  <TableHead>Label sistem</TableHead>
+                  <TableHead>Keyakinan model</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow>
+                  <td
+                    colSpan={3}
+                    className="px-4 py-6 text-center text-sm text-[#9CA3AF]"
+                  >
+                    Log emosi per waktu belum tersedia dari server.
+                  </td>
+                </TableRow>
+              </TableBody>
+            </Table>
           </div>
-
-          <div className="getmath-card p-5 text-sm text-[#4B5563]">
-            <div className="flex justify-between gap-3">
-              <span>Benar</span>
-              <span className="font-semibold text-[#111827]">
-                {data.correctCount}
-              </span>
-            </div>
-            <div className="mt-2 flex justify-between gap-3">
-              <span>Salah</span>
-              <span className="font-semibold text-[#111827]">
-                {data.wrongCount}
-              </span>
-            </div>
-            <div className="mt-2 flex justify-between gap-3">
-              <span>Kosong</span>
-              <span className="font-semibold text-[#111827]">
-                {data.unansweredCount}
-              </span>
-            </div>
-            <div className="mt-2 flex justify-between gap-3">
-              <span>Tipe Submit</span>
-              <span className="font-semibold text-[#111827]">
-                {getTkaSubmissionTypeLabel(data.submissionType)}
-              </span>
-            </div>
-          </div>
-        </aside>
+          <p className="mt-2 text-xs text-[#6B7280]">
+            Total {data.emotionSummary.totalSamples} sampel · durasi deteksi{" "}
+            {formatTkaDurationMs(data.emotionSummary.totalDurationMs)}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-[#9CA3AF]">
+            Kamera telah dimatikan setelah tes selesai. Data emosi bukan
+            rekaman video dan tidak memengaruhi nilai TKA.
+          </p>
+          <button
+            type="button"
+            onClick={handleEmotionExport}
+            className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] px-3 py-2 text-xs font-semibold text-[#4B5563] transition hover:bg-[#F8FAFC]"
+          >
+            <DownloadIcon className="h-4 w-4" />
+            Unduh hasil dan emosi (CSV)
+          </button>
+        </div>
       </div>
     </section>
   );

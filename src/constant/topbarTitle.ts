@@ -124,11 +124,18 @@ export function resolveTopbarTitle({
     return "Buat TKA";
   }
   if (
+    /^\/(?:teacher|admin)\/dashboard\/manage-tka\/[^/]+\/analytics\/[^/]+\/analysis$/i.test(
+      normalizedPathname,
+    )
+  ) {
+    return "Detail Analisis Siswa";
+  }
+  if (
     /^\/(?:teacher|admin)\/dashboard\/manage-tka\/[^/]+\/analytics\/[^/]+$/i.test(
       normalizedPathname,
     )
   ) {
-    return "Detail Hasil TKA";
+    return "Detail Jawaban TKA";
   }
   if (
     /^\/(?:teacher|admin)\/dashboard\/manage-tka\/[^/]+\/analytics$/i.test(
