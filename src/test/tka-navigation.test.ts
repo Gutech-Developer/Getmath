@@ -91,7 +91,13 @@ describe("TKA navigation", () => {
       resolveTopbarTitle({
         pathname: "/admin/dashboard/manage-tka/abc/analytics/attempt-1",
       }),
-    ).toBe("Detail Hasil TKA");
+    ).toBe("Detail Jawaban TKA");
+    expect(
+      resolveTopbarTitle({
+        pathname:
+          "/teacher/dashboard/manage-tka/abc/analytics/attempt-1/analysis",
+      }),
+    ).toBe("Detail Analisis Siswa");
   });
 
   it("keeps student exam and result pages under the TKA sidebar menu", () => {

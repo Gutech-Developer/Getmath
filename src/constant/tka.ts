@@ -28,7 +28,7 @@ export const TKA_EMOTION_LABEL: Record<EmotionLabel, string> = {
   sad: "Sedih",
   angry: "Marah",
   fearful: "Takut",
-  disgusted: "Jijik",
+  disgusted: "Sangat Tidak Suka",
   surprised: "Terkejut",
   unknown: "Tidak Terdeteksi",
 };
