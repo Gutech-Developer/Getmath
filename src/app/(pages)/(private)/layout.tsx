@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { decodeGsJWTServer } from "@/libs/gs-jwt.server";
 import MainLayout from "@/components/templates/layouts/MainLayout";
+import { PlatformVisitTracker } from "@/components/atoms/analytics/AnalyticsEventTracker";
 import { SidebarProvider } from "@/providers/SidebarProvider";
 
 const PrivateLayout = async ({ children }: { children: React.ReactNode }) => {
@@ -15,6 +16,7 @@ const PrivateLayout = async ({ children }: { children: React.ReactNode }) => {
   return (
     <SidebarProvider>
       <MainLayout>{children}</MainLayout>
+      <PlatformVisitTracker />
     </SidebarProvider>
   );
 };

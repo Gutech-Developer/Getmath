@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { queryKeys } from "@/libs/api";
 import { gsPublicGet, gsPublicPost, gsPost, gsGet, gsPut } from "@/libs/api/gsAction";
 import { saveTokens, clearTokens } from "@/libs/api/getsmart";
+import { suppressAnalyticsVisit } from "@/libs/analytics";
 import { decodeGsJWT, getDashboardPath } from "@/libs/gs-jwt";
 import type {
   GsAuthResponse,
@@ -79,6 +80,11 @@ export function useGsLogin() {
       // Simpan token ke httpOnly cookie via server action
       await saveTokens(data.tokens);
 
+      // Backend sudah mengirim PLATFORM_VISIT saat login
+      if (typeof window !== "undefined") {
+        suppressAnalyticsVisit(window.sessionStorage);
+      }
+
       // Simpan user ke cache TanStack Query
       queryClient.setQueryData(queryKeys.gsAuth.me(), data.user);
 
@@ -104,6 +110,11 @@ export function useGsGoogleLogin() {
     onSuccess: async (data) => {
       // Simpan token ke httpOnly cookie via server action
       await saveTokens(data.tokens);
+
+      // Backend sudah mengirim PLATFORM_VISIT saat login
+      if (typeof window !== "undefined") {
+        suppressAnalyticsVisit(window.sessionStorage);
+      }
 
       // Simpan user ke cache TanStack Query
       queryClient.setQueryData(queryKeys.gsAuth.me(), data.user);

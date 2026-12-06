@@ -19,11 +19,12 @@ import {
   JangkauanPeriodFilter,
   JangkauanStatusBadge,
 } from "@/components/molecules/jangkauanSistem/JangkauanSistemControls";
-import { JangkauanStatePanel } from "@/components/molecules/jangkauanSistem/JangkauanSistemStates";
+import {
+  JangkauanLoadingSkeleton,
+  JangkauanStatePanel,
+} from "@/components/molecules/jangkauanSistem/JangkauanSistemStates";
 import { useJangkauanSistem } from "@/hooks/useJangkauanSistem";
-import { getJangkauanPeriodLabel } from "@/mocks/jangkauanSistem";
 import type {
-  JangkauanMockScenario,
   JangkauanModuleKey,
   JangkauanStatus,
 } from "@/types/jangkauanSistem";
@@ -33,6 +34,7 @@ function buildStatusLabel(
   moduleKey: JangkauanModuleKey,
   periodLabel: string,
 ): string {
+  if (status === "loading") return "Memuat data...";
   if (status === "validation") return "Validasi · Belum diterapkan";
   if (status === "empty") return "Hasil kosong · Rentang terpilih";
   if (status === "error") return "Gagal memuat · Coba lagi";
@@ -45,6 +47,9 @@ function buildInfoNote(
   status: JangkauanStatus,
   moduleKey: JangkauanModuleKey,
 ): string {
+  if (status === "loading") {
+    return "Sedang memuat data asli dari server. Filter dan tab tetap dapat digunakan.";
+  }
   if (status === "error") {
     return "Tes dan game utama tetap berfungsi. Gangguan hanya memengaruhi laporan analytics, bukan pengerjaan atau penyelesaian tes siswa. Coba lagi beberapa saat kemudian.";
   }
@@ -52,10 +57,10 @@ function buildInfoNote(
     return "Hasil kosong bukan kegagalan sistem. Laporan hanya menghitung siswa yang berhasil menyelesaikan tes, bukan akses atau upaya. Data agregat anonim, tanpa data pribadi.";
   }
   if (status === "validation") {
-    return "Aturan Custom Date Range: kedua tanggal wajib diisi, gunakan format tanggal yang valid, dan Tanggal Mulai ≤ Tanggal Selesai. Rentang satu hari diperbolehkan.";
+    return "Aturan Custom Date Range: kedua tanggal wajib diisi, format tanggal valid, Tanggal Mulai ≤ Tanggal Selesai, dan rentang maksimal 366 hari. Rentang satu hari diperbolehkan.";
   }
   if (moduleKey === "platform") {
-    return "Data ilustrasi · Sumber: Google Analytics 4 (GA4). Retention dan Demographics mengikuti periode terpilih; Realtime selalu menunjukkan kondisi saat ini. Data agregat anonim.";
+    return "Sumber data: Google Analytics 4 (GA4). Retention dan Demographics mengikuti periode terpilih; Realtime selalu menunjukkan kondisi saat ini. Data agregat anonim.";
   }
   return "Data agregat anonim, tanpa data pribadi siswa. Penghitungan berdasarkan tes yang berhasil diselesaikan, bukan akses, tes dimulai, sesi, atau upaya.";
 }
@@ -74,25 +79,23 @@ export default function JangkauanSistemContent() {
     errors,
     validationAttempted,
     status,
+    isLoading,
     snapshot,
     appliedRangeLabel,
-    appliedPeriod,
-    scenario,
-    setScenario,
+    errorMessage,
+    validationMessage,
     retry,
   } = useJangkauanSistem();
 
   const moduleMeta =
     JANGKAUAN_MODULES.find((module) => module.key === activeModule) ??
     JANGKAUAN_MODULES[0];
-  const periodLabel = getJangkauanPeriodLabel(appliedPeriod);
-  const statusLabel = buildStatusLabel(status, activeModule, periodLabel);
+  const statusLabel = buildStatusLabel(status, activeModule, appliedRangeLabel);
   const contextLabel =
     activeModule === "platform"
       ? `Retention & Demographics: ${appliedRangeLabel}`
       : `Rentang terpilih: ${appliedRangeLabel}`;
   const rangeWithoutTimezone = appliedRangeLabel.replace(" · WIB", "");
-  const isDev = process.env.NODE_ENV !== "production";
   const hasCustomRangeErrors = Object.keys(errors).length > 0;
 
   return (
@@ -114,22 +117,6 @@ export default function JangkauanSistemContent() {
             onRetry={retry}
           />
           <p className="text-[11px] text-[#9CA3AF]">{JANGKAUAN_ADMIN_NOTE}</p>
-          {isDev && (
-            <label className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#9CA3AF]">
-              <span>Mock</span>
-              <select
-                value={scenario}
-                onChange={(event) =>
-                  setScenario(event.target.value as JangkauanMockScenario)
-                }
-                className="rounded-md border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] text-[#6B7280]"
-              >
-                <option value="default">Data</option>
-                <option value="empty">Kosong</option>
-                <option value="error">Gagal</option>
-              </select>
-            </label>
-          )}
         </div>
       </header>
 
@@ -159,104 +146,111 @@ export default function JangkauanSistemContent() {
               Rentang tanggal belum valid
             </h2>
             <p className="mt-2 text-sm leading-6 text-[#6B7280]">
-              {hasCustomRangeErrors
-                ? "Perbaiki tanggal pada filter di atas, lalu tekan Terapkan. Hasil belum dimuat untuk rentang yang tidak valid; tidak ada data yang diubah dan admin hanya dapat membaca laporan."
-                : "Tanggal sudah lengkap. Tekan Terapkan untuk memuat hasil rentang ini; data sebelumnya tetap tersimpan sampai Anda menerapkan filter baru."}
+              {validationMessage ??
+                (hasCustomRangeErrors
+                  ? "Perbaiki tanggal pada filter di atas, lalu tekan Terapkan. Hasil belum dimuat untuk rentang yang tidak valid; tidak ada data yang diubah dan admin hanya dapat membaca laporan."
+                  : "Tanggal sudah lengkap. Tekan Terapkan untuk memuat hasil rentang ini; data sebelumnya tetap tersimpan sampai Anda menerapkan filter baru.")}
             </p>
           </JangkauanPanel>
         )}
 
-        {status !== "validation" && activeModule === "platform" && (
-          <>
-            {status === "error" && (
-              <JangkauanStatePanel
-                variant="error"
-                title="Data jangkauan belum dapat dimuat"
-                description="Layanan analytics/kalkulasi pengunjung sedang tidak merespons. Ringkasan retensi dan demografi belum tersedia untuk periode ini."
-                actionLabel="Coba lagi"
-                onAction={retry}
-                secondaryNote="Filter Anda tetap tersimpan. Tidak perlu memilih tanggal ulang."
-              />
-            )}
-            {status === "empty" && (
-              <JangkauanStatePanel
-                variant="empty"
-                title="Belum ada data jangkauan platform"
-                description={`Tidak ada data pengunjung pada ${rangeWithoutTimezone}. Coba rentang lain untuk melihat retensi dan demografi.`}
-                actionLabel="Reset ke 7 Hari Terakhir"
-                onAction={resetFilters}
-              />
-            )}
-            {status === "ready" && snapshot?.kind === "platform" && (
-              <JangkauanPlatformSection snapshot={snapshot} />
-            )}
-          </>
+        {isLoading && (
+          <JangkauanLoadingSkeleton
+            variant={activeModule === "platform" ? "platform" : "test"}
+          />
         )}
 
-        {status !== "validation" && activeModule !== "platform" && (
-          <>
-            <JangkauanTestSummaryCard
-              moduleLabel={moduleMeta.completionLabel}
-              totalStudents={
-                snapshot?.kind === "test" ? snapshot.totalStudents : undefined
-              }
-              rangeLabel={appliedRangeLabel}
-              isError={status === "error"}
-              isIllustrative={status !== "error"}
-            />
+        {!isLoading &&
+          status !== "validation" &&
+          activeModule === "platform" && (
+            <>
+              {status === "error" && (
+                <JangkauanStatePanel
+                  variant="error"
+                  title="Data jangkauan platform belum dapat dimuat"
+                  description={
+                    errorMessage ??
+                    "Layanan Google Analytics sedang tidak dapat dihubungi. Ringkasan retensi dan demografi belum tersedia untuk periode ini."
+                  }
+                  actionLabel="Coba lagi"
+                  onAction={retry}
+                  secondaryNote="Filter Anda tetap tersimpan. Tidak perlu memilih tanggal ulang."
+                />
+              )}
+              {status === "ready" && snapshot?.kind === "platform" && (
+                <JangkauanPlatformSection snapshot={snapshot} />
+              )}
+            </>
+          )}
 
-            {status === "error" && (
-              <JangkauanStatePanel
-                variant="error"
-                title="Data jangkauan belum dapat dimuat"
-                description="Layanan analytics/kalkulasi penyelesaian tes sedang tidak merespons. Jumlah siswa, tren, dan rincian tanggal belum tersedia untuk periode ini."
-                actionLabel="Coba lagi"
-                onAction={retry}
-                secondaryNote="Filter Anda tetap tersimpan. Tidak perlu memilih tanggal ulang."
+        {!isLoading &&
+          status !== "validation" &&
+          activeModule !== "platform" && (
+            <>
+              <JangkauanTestSummaryCard
+                moduleLabel={moduleMeta.completionLabel}
+                totalStudents={
+                  snapshot?.kind === "test" ? snapshot.totalStudents : undefined
+                }
+                rangeLabel={appliedRangeLabel}
+                isError={status === "error"}
               />
-            )}
 
-            {status === "empty" && (
-              <JangkauanStatePanel
-                variant="empty"
-                title="Belum ada siswa yang menyelesaikan tes"
-                description={`Tidak ada penyelesaian ${moduleMeta.completionLabel} pada ${rangeWithoutTimezone}. Coba rentang lain untuk melihat tren dan rincian per tanggal.`}
-                actionLabel="Reset ke 7 Hari Terakhir"
-                onAction={resetFilters}
-              />
-            )}
+              {status === "error" && (
+                <JangkauanStatePanel
+                  variant="error"
+                  title="Data jangkauan belum dapat dimuat"
+                  description={
+                    errorMessage ??
+                    "Layanan kalkulasi penyelesaian tes sedang tidak merespons. Jumlah siswa, tren, dan rincian tanggal belum tersedia untuk periode ini."
+                  }
+                  actionLabel="Coba lagi"
+                  onAction={retry}
+                  secondaryNote="Filter Anda tetap tersimpan. Tidak perlu memilih tanggal ulang."
+                />
+              )}
 
-            {status === "ready" && snapshot?.kind === "test" && (
-              <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <JangkauanPanel className="p-5">
-                  <h2 className="text-base font-semibold text-[#111827]">
-                    Tren siswa selesai
-                  </h2>
-                  <p className="mt-1 text-xs text-[#9CA3AF]">
-                    Jumlah siswa · dikelompokkan menurut tanggal selesai pertama
-                    dalam periode
-                  </p>
-                  <JangkauanTrendChart data={snapshot.daily} />
-                  <p className="mt-2 text-[11px] text-[#9CA3AF]">
-                    Data agregat anonim · bukan sesi atau jumlah upaya tes
-                  </p>
-                </JangkauanPanel>
+              {status === "empty" && (
+                <JangkauanStatePanel
+                  variant="empty"
+                  title="Belum ada siswa yang menyelesaikan tes"
+                  description={`Tidak ada penyelesaian ${moduleMeta.completionLabel} pada ${rangeWithoutTimezone}. Coba rentang lain untuk melihat tren dan rincian per tanggal.`}
+                  actionLabel="Reset ke 7 Hari Terakhir"
+                  onAction={resetFilters}
+                />
+              )}
 
-                <JangkauanPanel className="p-5">
-                  <h2 className="text-base font-semibold text-[#111827]">
-                    Rincian per tanggal
-                  </h2>
-                  <div className="mt-3">
-                    <JangkauanDailyTable
-                      data={snapshot.daily}
-                      total={snapshot.totalStudents}
-                    />
-                  </div>
-                </JangkauanPanel>
-              </div>
-            )}
-          </>
-        )}
+              {status === "ready" && snapshot?.kind === "test" && (
+                <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                  <JangkauanPanel className="p-5">
+                    <h2 className="text-base font-semibold text-[#111827]">
+                      Tren siswa selesai
+                    </h2>
+                    <p className="mt-1 text-xs text-[#9CA3AF]">
+                      Jumlah siswa · dikelompokkan menurut tanggal selesai
+                      pertama dalam periode
+                    </p>
+                    <JangkauanTrendChart data={snapshot.daily} />
+                    <p className="mt-2 text-[11px] text-[#9CA3AF]">
+                      Data agregat anonim · bukan sesi atau jumlah upaya tes
+                    </p>
+                  </JangkauanPanel>
+
+                  <JangkauanPanel className="p-5">
+                    <h2 className="text-base font-semibold text-[#111827]">
+                      Rincian per tanggal
+                    </h2>
+                    <div className="mt-3">
+                      <JangkauanDailyTable
+                        data={snapshot.daily}
+                        total={snapshot.totalStudents}
+                      />
+                    </div>
+                  </JangkauanPanel>
+                </div>
+              )}
+            </>
+          )}
       </div>
 
       <JangkauanInfoNote>{buildInfoNote(status, activeModule)}</JangkauanInfoNote>

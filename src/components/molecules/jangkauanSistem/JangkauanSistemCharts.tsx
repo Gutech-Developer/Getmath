@@ -12,7 +12,7 @@ import {
   formatJangkauanFullDate,
   formatJangkauanNumber,
   formatJangkauanShortDate,
-} from "@/mocks/jangkauanSistem";
+} from "@/libs/jangkauanSistem";
 import type { JangkauanDailyPoint } from "@/types/jangkauanSistem";
 
 export function JangkauanTrendChart({

@@ -13,11 +13,12 @@ export type JangkauanPeriodKey =
   | "thisMonth"
   | "custom";
 
-export type JangkauanPresetPeriodKey = Exclude<JangkauanPeriodKey, "custom">;
-
-export type JangkauanStatus = "ready" | "empty" | "error" | "validation";
-
-export type JangkauanMockScenario = "default" | "empty" | "error";
+export type JangkauanStatus =
+  | "loading"
+  | "ready"
+  | "empty"
+  | "error"
+  | "validation";
 
 export interface JangkauanModuleMeta {
   key: JangkauanModuleKey;
@@ -46,10 +47,103 @@ export interface JangkauanCustomRangeErrors {
   start?: string;
   end?: string;
   order?: string;
+  range?: string;
 }
+
+// ── Kontrak API System Reach (GS-008) ────────────────────────────────────────
+
+export type SystemReachPreset =
+  | "TODAY"
+  | "LAST_7_DAYS"
+  | "LAST_30_DAYS"
+  | "THIS_MONTH"
+  | "CUSTOM";
+
+export interface SystemReachQueryParams {
+  preset?: SystemReachPreset;
+  startDate?: string;
+  endDate?: string;
+}
+
+export interface SystemReachPeriodMeta {
+  preset: SystemReachPreset;
+  startDate: string;
+  endDate: string;
+  timezone: "Asia/Jakarta";
+  label: string;
+}
+
+export interface SystemReachRealtimeStats {
+  activeUsers: number;
+  windowMinutes: number;
+  updatedAt: string;
+}
+
+export interface SystemReachRetentionStats {
+  totalUsers: number;
+  newUsers: number;
+  returningUsers: number;
+  newUsersPercentage: number;
+  returningUsersPercentage: number;
+  engagementRate: number;
+  averageEngagementTimeSeconds: number;
+}
+
+export interface SystemReachDemographicItem {
+  label: string;
+  count: number;
+  percentage: number;
+}
+
+export interface SystemReachDemographicsStats {
+  cities: SystemReachDemographicItem[];
+  genders: SystemReachDemographicItem[];
+  ageBrackets: SystemReachDemographicItem[];
+  languages: SystemReachDemographicItem[];
+}
+
+export interface SystemReachPlatformResponse {
+  source: "GA4";
+  period: SystemReachPeriodMeta;
+  realtime: SystemReachRealtimeStats;
+  retention: SystemReachRetentionStats;
+  demographics: SystemReachDemographicsStats;
+  isAnonymousAggregate: boolean;
+}
+
+export type SystemReachMenu = "tka" | "remedial" | "diagnostic";
+
+export interface SystemReachDailyPoint {
+  date: string;
+  count: number;
+}
+
+export interface SystemReachMenuResponse {
+  menu: SystemReachMenu;
+  menuLabel: "TKA" | "Tes Remedial" | "Tes Diagnostik";
+  period: SystemReachPeriodMeta;
+  totalStudents: number;
+  isEmpty: boolean;
+  dailyBreakdown: SystemReachDailyPoint[];
+  isAnonymousAggregate: boolean;
+}
+
+export type SystemReachEventType =
+  | "PLATFORM_VISIT"
+  | "MENU_ACCESS_TKA"
+  | "MENU_ACCESS_DIAGNOSTIC"
+  | "MENU_ACCESS_REMEDIAL";
+
+export interface TrackSystemReachEventResponse {
+  accepted: boolean;
+  eventType: SystemReachEventType;
+}
+
+// ── View model dashboard ─────────────────────────────────────────────────────
 
 export interface JangkauanBreakdownItem {
   label: string;
+  count: number;
   percentage: number;
 }
 
@@ -97,8 +191,3 @@ export interface JangkauanTestSnapshot {
 export type JangkauanSnapshot =
   | JangkauanPlatformSnapshot
   | JangkauanTestSnapshot;
-
-export interface JangkauanSnapshotResult {
-  status: "ready" | "empty";
-  snapshot?: JangkauanSnapshot;
-}

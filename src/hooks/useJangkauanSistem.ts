@@ -5,24 +5,41 @@ import {
   JANGKAUAN_DEFAULT_PERIOD,
   JANGKAUAN_PERIOD_PRESETS,
 } from "@/constant/jangkauanSistem";
+import { GsApiError } from "@/libs/api/getsmart.types";
 import {
-  buildJangkauanSnapshot,
-  formatJangkauanRangeLabel,
-  resolveJangkauanSelectionRange,
+  mapSystemReachMenuResponseToSnapshot,
+  mapSystemReachPlatformResponseToSnapshot,
+  toSystemReachQueryParams,
   validateJangkauanCustomRange,
-} from "@/mocks/jangkauanSistem";
+} from "@/libs/jangkauanSistem";
+import {
+  useGsSystemReachMenu,
+  useGsSystemReachPlatform,
+} from "@/services/hooks/useGsSystemReach";
 import type {
   JangkauanCustomRangeErrors,
   JangkauanDateRange,
   JangkauanFilterSelection,
-  JangkauanMockScenario,
   JangkauanModuleKey,
   JangkauanPeriodKey,
   JangkauanSnapshot,
   JangkauanStatus,
+  JangkauanTestModuleKey,
+  SystemReachMenu,
 } from "@/types/jangkauanSistem";
 
 const EMPTY_CUSTOM_RANGE: JangkauanDateRange = { start: "", end: "" };
+
+const MENU_BY_MODULE: Record<JangkauanTestModuleKey, SystemReachMenu> = {
+  tka: "tka",
+  remedial: "remedial",
+  diagnostik: "diagnostic",
+};
+
+function resolveErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return "Gagal memuat data jangkauan sistem.";
+}
 
 export interface IUseJangkauanSistemResult {
   activeModule: JangkauanModuleKey;
@@ -37,12 +54,11 @@ export interface IUseJangkauanSistemResult {
   errors: JangkauanCustomRangeErrors;
   validationAttempted: boolean;
   status: JangkauanStatus;
+  isLoading: boolean;
   snapshot?: JangkauanSnapshot;
-  appliedRange: JangkauanDateRange | null;
   appliedRangeLabel: string;
-  appliedPeriod: JangkauanPeriodKey;
-  scenario: JangkauanMockScenario;
-  setScenario: (scenario: JangkauanMockScenario) => void;
+  errorMessage?: string;
+  validationMessage?: string;
   retry: () => void;
 }
 
@@ -59,47 +75,84 @@ export function useJangkauanSistem(): IUseJangkauanSistemResult {
     });
   const [errors, setErrors] = useState<JangkauanCustomRangeErrors>({});
   const [validationAttempted, setValidationAttempted] = useState(false);
-  const [scenario, setScenario] =
-    useState<JangkauanMockScenario>("default");
-  const [retryToken, setRetryToken] = useState(0);
 
-  const appliedRange = useMemo(
-    () => resolveJangkauanSelectionRange(appliedSelection),
+  const appliedParams = useMemo(
+    () => toSystemReachQueryParams(appliedSelection),
     [appliedSelection],
   );
+
+  const platformQuery = useGsSystemReachPlatform(
+    appliedParams,
+    activeModule === "platform",
+  );
+  const activeMenu =
+    activeModule === "platform" ? null : MENU_BY_MODULE[activeModule];
+  const menuQuery = useGsSystemReachMenu(
+    activeMenu ?? "tka",
+    appliedParams,
+    activeMenu !== null,
+  );
+
+  const activeError =
+    activeModule === "platform" ? platformQuery.error : menuQuery.error;
+  const isFetching =
+    activeModule === "platform"
+      ? platformQuery.isFetching
+      : menuQuery.isFetching;
+  const isError =
+    activeModule === "platform" ? platformQuery.isError : menuQuery.isError;
 
   const hasValidationErrors = Object.keys(errors).length > 0;
   const isValidationState =
     validationAttempted &&
     draftPeriod === "custom" &&
     (hasValidationErrors || appliedSelection.period !== "custom");
+  const isServerValidationError =
+    activeError instanceof GsApiError && activeError.status === 400;
 
-  const snapshotResult = useMemo(() => {
-    if (scenario === "error" || isValidationState) {
-      return { snapshot: undefined, status: "empty" as const };
+  let status: JangkauanStatus;
+  if (isValidationState || isServerValidationError) {
+    status = "validation";
+  } else if (isFetching) {
+    status = "loading";
+  } else if (isError) {
+    status = "error";
+  } else if (
+    (activeModule === "platform" && !platformQuery.data) ||
+    (activeModule !== "platform" && !menuQuery.data)
+  ) {
+    status = "loading";
+  } else if (activeModule !== "platform" && menuQuery.data?.isEmpty) {
+    status = "empty";
+  } else {
+    status = "ready";
+  }
+
+  const isLoading = status === "loading";
+
+  const snapshot = useMemo<JangkauanSnapshot | undefined>(() => {
+    if (activeModule === "platform") {
+      return platformQuery.data
+        ? mapSystemReachPlatformResponseToSnapshot(platformQuery.data)
+        : undefined;
     }
-    if (scenario === "empty") {
-      return { snapshot: undefined, status: "empty" as const };
-    }
-    return buildJangkauanSnapshot(activeModule, appliedSelection);
-  }, [
-    activeModule,
-    appliedSelection,
-    isValidationState,
-    retryToken,
-    scenario,
-  ]);
+    return menuQuery.data && !menuQuery.data.isEmpty
+      ? mapSystemReachMenuResponseToSnapshot(menuQuery.data)
+      : undefined;
+  }, [activeModule, menuQuery.data, platformQuery.data]);
 
-  const status: JangkauanStatus =
-    scenario === "error"
-      ? "error"
-      : isValidationState
-        ? "validation"
-        : snapshotResult.status;
+  const serverPeriodLabel =
+    activeModule === "platform"
+      ? platformQuery.data?.period.label
+      : menuQuery.data?.period.label;
+  const appliedRangeLabel =
+    serverPeriodLabel ?? (isLoading ? "Memuat periode..." : "-");
 
-  const appliedRangeLabel = appliedRange
-    ? `${formatJangkauanRangeLabel(appliedRange.start, appliedRange.end)} · WIB`
-    : "-";
+  const errorMessage =
+    status === "error" ? resolveErrorMessage(activeError) : undefined;
+  const validationMessage = isServerValidationError
+    ? resolveErrorMessage(activeError)
+    : undefined;
 
   const selectModule = (module: JangkauanModuleKey) => {
     setActiveModule(module);
@@ -149,12 +202,14 @@ export function useJangkauanSistem(): IUseJangkauanSistemResult {
     setAppliedSelection({ period: JANGKAUAN_DEFAULT_PERIOD });
     setErrors({});
     setValidationAttempted(false);
-    setScenario("default");
   };
 
   const retry = () => {
-    setScenario("default");
-    setRetryToken((current) => current + 1);
+    if (activeModule === "platform") {
+      void platformQuery.refetch();
+      return;
+    }
+    void menuQuery.refetch();
   };
 
   return {
@@ -170,12 +225,11 @@ export function useJangkauanSistem(): IUseJangkauanSistemResult {
     errors,
     validationAttempted,
     status,
-    snapshot: snapshotResult.snapshot,
-    appliedRange,
+    isLoading,
+    snapshot,
     appliedRangeLabel,
-    appliedPeriod: appliedSelection.period,
-    scenario,
-    setScenario,
+    errorMessage,
+    validationMessage,
     retry,
   };
 }

@@ -5,7 +5,6 @@ import type {
 } from "@/types/jangkauanSistem";
 
 export const JANGKAUAN_SISTEM_PATH = "/admin/dashboard/jangkauan-sistem";
-export const JANGKAUAN_MOCK_TODAY = "2026-11-09";
 export const JANGKAUAN_DEFAULT_PERIOD: JangkauanPeriodKey = "last7";
 export const JANGKAUAN_ADMIN_NOTE = "FR-002 · Admin hanya baca";
 
@@ -47,14 +46,6 @@ export const JANGKAUAN_PERIOD_PRESETS: JangkauanPeriodPreset[] = [
   { key: "thisMonth", label: "Bulan Ini" },
   { key: "custom", label: "Custom Date Range" },
 ];
-
-export const JANGKAUAN_PERIOD_CAPTION: Record<JangkauanPeriodKey, string> = {
-  today: "hari ini",
-  last7: "7 hari terakhir",
-  last30: "30 hari terakhir",
-  thisMonth: "bulan ini",
-  custom: "rentang terpilih",
-};
 
 export const JANGKAUAN_SHORT_MONTHS = [
   "Jan",

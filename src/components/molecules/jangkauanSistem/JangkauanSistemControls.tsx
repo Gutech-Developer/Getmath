@@ -69,12 +69,14 @@ export function JangkauanStatusBadge({
   onRetry,
 }: IJangkauanStatusBadgeProps) {
   const tone = {
+    loading: "border-[#E5E7EB] bg-white text-[#6B7280]",
     ready: "border-lottie-teal/20 bg-lottie-teal/5 text-lottie-teal",
     empty: "border-grey-stroke bg-white text-[#6B7280]",
     validation: "border-amber-200 bg-amber-50 text-amber-700",
     error: "border-rose-200 bg-rose-50 text-rose-600",
   }[status];
   const dot = {
+    loading: "bg-[#9CA3AF] animate-pulse",
     ready: "bg-lottie-teal",
     empty: "bg-[#9CA3AF]",
     validation: "bg-amber-500",
@@ -183,6 +185,11 @@ export function JangkauanPeriodFilter({
               {validationAttempted && errors.order && (
                 <p className="text-xs text-rose-600 sm:col-span-2" role="alert">
                   {errors.order}
+                </p>
+              )}
+              {validationAttempted && errors.range && (
+                <p className="text-xs text-rose-600 sm:col-span-2" role="alert">
+                  {errors.range}
                 </p>
               )}
               <p className="text-[11px] text-[#9CA3AF] sm:col-span-2">
