@@ -20,6 +20,10 @@ import type {
   ListTKATestsQuery,
   TKAAnalyticsQuery,
 } from "@/types/tka";
+import type {
+  SystemReachMenu,
+  SystemReachQueryParams,
+} from "@/types/jangkauanSistem";
 
 export const queryKeys = {
   // Auth
@@ -472,6 +476,15 @@ export const queryKeys = {
         "course",
         courseId,
       ] as const,
+  },
+
+  // System Reach — Admin Dashboard Analitik Jangkauan Sistem (FR-002)
+  gsSystemReach: {
+    all: ["gs", "systemReach"] as const,
+    platform: (params: SystemReachQueryParams) =>
+      [...queryKeys.gsSystemReach.all, "platform", params] as const,
+    menu: (menu: SystemReachMenu, params: SystemReachQueryParams) =>
+      [...queryKeys.gsSystemReach.all, "menu", menu, params] as const,
   },
 
   // Emotion Detection

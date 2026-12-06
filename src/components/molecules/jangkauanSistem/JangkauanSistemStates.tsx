@@ -64,6 +64,52 @@ export function JangkauanStatePanel({
   );
 }
 
+export function JangkauanLoadingSkeleton({
+  variant,
+}: {
+  variant: "platform" | "test";
+}) {
+  return (
+    <div role="status" aria-live="polite" className="space-y-4">
+      <span className="sr-only">Memuat data jangkauan sistem...</span>
+      {variant === "platform" ? (
+        <>
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,2fr)]">
+            <SkeletonPanel className="h-[230px]" />
+            <SkeletonPanel className="h-[230px]" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <SkeletonPanel key={index} className="h-[190px]" />
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <SkeletonPanel className="h-[128px]" />
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <SkeletonPanel className="h-[380px]" />
+            <SkeletonPanel className="h-[380px]" />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SkeletonPanel({ className }: { className?: string }) {
+  return (
+    <div className={cn("getmath-card animate-pulse p-5", className)}>
+      <div className="h-4 w-1/3 rounded-full bg-[#E5E7EB]" />
+      <div className="mt-4 h-9 w-1/2 rounded-full bg-[#EEF2F7]" />
+      <div className="mt-6 space-y-2">
+        <div className="h-3 w-full rounded-full bg-[#F1F5F9]" />
+        <div className="h-3 w-2/3 rounded-full bg-[#F1F5F9]" />
+      </div>
+    </div>
+  );
+}
+
 function EmptyBarsIcon() {
   return (
     <span className="flex items-end gap-1" aria-hidden>

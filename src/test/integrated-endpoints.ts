@@ -10,7 +10,8 @@ export type ApiFeature =
   | "diagnostic-tests"
   | "forum"
   | "progress"
-  | "dashboard";
+  | "dashboard"
+  | "system-reach";
 export type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 export interface IntegratedEndpointSchema {
@@ -649,5 +650,28 @@ export const integratedEndpoints: IntegratedEndpointSchema[] = [
     path: "/courses/:id/dashboard/student",
     feature: "dashboard",
     roles: ["student"],
+  },
+
+  // System Reach Analytics (FR-002)
+  {
+    id: "system-reach.platform",
+    method: "GET",
+    path: "/admin/system-reach/platform",
+    feature: "system-reach",
+    roles: ["admin"],
+  },
+  {
+    id: "system-reach.menu",
+    method: "GET",
+    path: "/admin/system-reach/menus/:menu",
+    feature: "system-reach",
+    roles: ["admin"],
+  },
+  {
+    id: "system-reach.track-event",
+    method: "POST",
+    path: "/analytics/events",
+    feature: "system-reach",
+    roles: ["admin", "teacher", "student", "parent"],
   },
 ];

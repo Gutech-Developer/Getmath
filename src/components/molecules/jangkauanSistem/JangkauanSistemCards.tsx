@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import InfoCircleIcon from "@/components/atoms/icons/InfoCircleIcon";
 import { cn } from "@/libs/utils";
-import { formatJangkauanNumber } from "@/mocks/jangkauanSistem";
+import { formatJangkauanNumber } from "@/libs/jangkauanSistem";
 import type {
   JangkauanBreakdownItem,
   JangkauanDemographics,
@@ -162,9 +162,7 @@ export function JangkauanDemographicsGrid({
         <h2 className="text-base font-semibold text-[#111827]">
           Demographics
         </h2>
-        <p className="text-[11px] text-[#9CA3AF]">
-          GA4 · {rangeLabel} · Data ilustrasi
-        </p>
+        <p className="text-[11px] text-[#9CA3AF]">GA4 · {rangeLabel}</p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
@@ -172,25 +170,33 @@ export function JangkauanDemographicsGrid({
             <h3 className="text-sm font-semibold text-[#111827]">
               {card.title}
             </h3>
-            <div className="mt-4 space-y-3">
-              {card.items.map((item) => (
-                <div
-                  key={item.label}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs"
-                >
-                  <span className="truncate text-[#4B5563]">{item.label}</span>
-                  <span className="text-right font-medium text-[#4B5563]">
-                    {item.percentage}%
-                  </span>
-                  <div className="col-span-2 h-1 overflow-hidden rounded-full bg-lottie-mint-wash">
-                    <div
-                      className="h-full rounded-full bg-lottie-teal/70"
-                      style={{ width: `${Math.min(100, item.percentage)}%` }}
-                    />
+            {card.items.length === 0 ? (
+              <p className="mt-4 text-xs leading-5 text-[#9CA3AF]">
+                Belum ada data demografi untuk periode ini.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {card.items.map((item) => (
+                  <div
+                    key={item.label}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs"
+                  >
+                    <span className="truncate text-[#4B5563]">
+                      {item.label}
+                    </span>
+                    <span className="text-right font-medium text-[#4B5563]">
+                      {formatJangkauanNumber(item.count)} · {item.percentage}%
+                    </span>
+                    <div className="col-span-2 h-1 overflow-hidden rounded-full bg-lottie-mint-wash">
+                      <div
+                        className="h-full rounded-full bg-lottie-teal/70"
+                        style={{ width: `${Math.min(100, item.percentage)}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </JangkauanPanel>
         ))}
       </div>
@@ -230,13 +236,11 @@ export function JangkauanTestSummaryCard({
   totalStudents,
   rangeLabel,
   isError = false,
-  isIllustrative = true,
 }: {
   moduleLabel: string;
   totalStudents?: number;
   rangeLabel: string;
   isError?: boolean;
-  isIllustrative?: boolean;
 }) {
   return (
     <JangkauanPanel className="p-5">
@@ -259,7 +263,7 @@ export function JangkauanTestSummaryCard({
 
         <div className="max-w-xl lg:flex-1 lg:px-8">
           <p className="text-sm font-semibold text-[#111827]">
-            {isError ? rangeLabel : `Periode hasil: ${rangeLabel}`}
+            {isError ? "Periode tidak tersedia" : `Periode hasil: ${rangeLabel}`}
           </p>
           <p className="mt-1 text-xs leading-5 text-[#6B7280]">
             {isError
@@ -268,11 +272,6 @@ export function JangkauanTestSummaryCard({
           </p>
         </div>
 
-        {!isError && isIllustrative && (
-          <p className="shrink-0 text-[11px] text-[#9CA3AF]">
-            Data ilustrasi
-          </p>
-        )}
       </div>
     </JangkauanPanel>
   );
