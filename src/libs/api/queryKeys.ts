@@ -19,6 +19,7 @@ import type {
   ListStudentTKAsQuery,
   ListTKATestsQuery,
   TKAAnalyticsQuery,
+  TKAEmotionBreakdownQuery,
 } from "@/types/tka";
 import type {
   SystemReachMenu,
@@ -191,6 +192,16 @@ export const queryKeys = {
       [...queryKeys.gsTka.analyticsRoot(testId), params ?? {}] as const,
     attemptDetail: (testId: string, attemptId: string) =>
       [...queryKeys.gsTka.analyticsRoot(testId), "attempt", attemptId] as const,
+    attemptEmotionBreakdown: (
+      testId: string,
+      attemptId: string,
+      params?: TKAEmotionBreakdownQuery,
+    ) =>
+      [
+        ...queryKeys.gsTka.attemptDetail(testId, attemptId),
+        "emotion-breakdown",
+        params ?? {},
+      ] as const,
     studentLists: () => [...queryKeys.gsTka.all, "student", "list"] as const,
     studentList: (params?: ListStudentTKAsQuery) =>
       [...queryKeys.gsTka.studentLists(), params ?? {}] as const,

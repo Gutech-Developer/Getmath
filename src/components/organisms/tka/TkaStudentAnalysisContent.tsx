@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/molecules/table";
+import TkaEmotionBreakdownSection from "@/components/organisms/tka/TkaEmotionBreakdownSection";
 import { useTkaAttemptDetail, useTkaDetail } from "@/services";
 import {
   formatTkaNumber,
@@ -250,6 +251,8 @@ export default function TkaStudentAnalysisContent({
           hasil TKA.
         </p>
       </div>
+
+      <TkaEmotionBreakdownSection testId={testId} attemptId={attemptId} />
 
       <div className="getmath-card p-5">
         <h2 className="text-base font-semibold text-[#111827]">

@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import DownloadIcon from "@/components/atoms/icons/DownloadIcon";
 import { Badge } from "@/components/atoms/Badge";
 import {
+  TKA_EMOTION_COLOR,
   TKA_EMOTION_LABEL,
   TKA_QUESTION_TYPE_LABEL,
 } from "@/constant/tka";
 import MathText from "@/components/atoms/MathText";
 import { StatsCard } from "@/components/molecules/cards/StatsCard";
 import TkaTestInfoBanner from "@/components/molecules/tka/TkaTestInfoBanner";
+import TkaEmotionBreakdownSection from "@/components/organisms/tka/TkaEmotionBreakdownSection";
 import {
   Table,
   TableBody,
@@ -24,10 +26,11 @@ import {
   useExportTkaAnalytics,
   useTkaAttemptDetail,
   useTkaDetail,
+  useTkaStudentEmotionBreakdown,
 } from "@/services";
-import { saveBase64Download, saveTextDownload } from "@/utils/download";
+import type { TKAQuestionEmotionBreakdownItem } from "@/types/tka";
+import { saveBase64Download } from "@/utils/download";
 import {
-  buildTkaAttemptCsv,
   formatTkaDateTime,
   formatTkaDurationMs,
   formatTkaNumber,
@@ -36,14 +39,6 @@ import {
   getTkaResponseSummary,
   getTkaSubmissionTypeLabel,
 } from "@/utils/tka";
-
-function buildCsvFilename(studentName: string) {
-  const slug = studentName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return `hasil-emosi-${slug || "siswa"}.csv`;
-}
 
 export default function TkaAttemptDetailContent({
   testId,
@@ -64,6 +59,10 @@ export default function TkaAttemptDetailContent({
   );
   const { data: testDetail } = useTkaDetail(testId);
   const exportMutation = useExportTkaAnalytics(testId);
+  const { data: emotionBreakdown } = useTkaStudentEmotionBreakdown(
+    testId,
+    attemptId,
+  );
 
   const emotionRows = useMemo(
     () =>
@@ -72,6 +71,13 @@ export default function TkaAttemptDetailContent({
         .sort((a, b) => b.percentage - a.percentage),
     [data?.emotionSummary.distribution],
   );
+  const emotionByQuestion = useMemo(() => {
+    const map = new Map<string, TKAQuestionEmotionBreakdownItem>();
+    for (const item of emotionBreakdown?.items ?? []) {
+      map.set(item.questionId, item);
+    }
+    return map;
+  }, [emotionBreakdown]);
 
   if (isLoading) {
     return (
@@ -138,15 +144,6 @@ export default function TkaAttemptDetailContent({
         err instanceof Error ? err.message : "Gagal mengunduh hasil jawaban",
       );
     }
-  };
-
-  const handleEmotionExport = () => {
-    saveTextDownload({
-      text: buildTkaAttemptCsv(data),
-      filename: buildCsvFilename(data.studentName),
-      contentType: "text/csv;charset=utf-8",
-    });
-    showToast.success("Hasil jawaban dan ringkasan emosi berhasil diunduh");
   };
 
   return (
@@ -237,13 +234,14 @@ export default function TkaAttemptDetailContent({
                 <TableHead>Respons siswa</TableHead>
                 <TableHead>Kunci</TableHead>
                 <TableHead>Status / skor</TableHead>
+                <TableHead>Emosi dominan</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.questions.length === 0 && (
                 <TableRow>
                   <td
-                    colSpan={4}
+                    colSpan={5}
                     className="px-4 py-6 text-center text-sm text-[#9CA3AF]"
                   >
                     Belum ada jawaban pada attempt ini.
@@ -252,6 +250,7 @@ export default function TkaAttemptDetailContent({
               )}
               {visibleQuestions.map((question) => {
                 const summary = getTkaResponseSummary(question);
+                const emotion = emotionByQuestion.get(question.questionId);
                 return (
                   <TableRow key={question.questionId}>
                     <TableCell className="max-w-[340px]">
@@ -286,6 +285,21 @@ export default function TkaAttemptDetailContent({
                       >
                         {summary.statusLabel} · {summary.scoreLabel}
                       </span>
+                    </TableCell>
+                    <TableCell>
+                      {emotion?.hasEmotionData && emotion.dominantEmotion ? (
+                        <span
+                          className="inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: `${TKA_EMOTION_COLOR[emotion.dominantEmotion]}1A`,
+                            color: TKA_EMOTION_COLOR[emotion.dominantEmotion],
+                          }}
+                        >
+                          {TKA_EMOTION_LABEL[emotion.dominantEmotion]}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-[#9CA3AF]">-</span>
+                      )}
                     </TableCell>
                   </TableRow>
                 );
@@ -325,92 +339,49 @@ export default function TkaAttemptDetailContent({
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-        <div className="getmath-card p-5">
-          <h2 className="text-base font-semibold text-[#111827]">
-            Ringkasan emosi CV
-          </h2>
-          <p className="mt-1 text-xs text-[#9CA3AF]">
-            Hasil deteksi sistem
-          </p>
-          <div className="mt-3">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Label deteksi</TableHead>
-                  <TableHead className="text-right">Proporsi</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {emotionRows.length === 0 && (
-                  <TableRow>
-                    <td
-                      colSpan={2}
-                      className="px-4 py-6 text-center text-sm text-[#9CA3AF]"
-                    >
-                      Tidak ada data emosi.
-                    </td>
-                  </TableRow>
-                )}
-                {emotionRows.map((row) => (
-                  <TableRow key={row.key}>
-                    <TableCell>{TKA_EMOTION_LABEL[row.key]}</TableCell>
-                    <TableCell className="text-right font-semibold">
-                      {formatTkaNumber(row.percentage)}%
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          <p className="mt-3 text-xs leading-5 text-[#9CA3AF]">
-            Ringkasan label pada sampel log, bukan diagnosis psikologis atau
-            penilaian kondisi siswa.
-          </p>
-        </div>
+      <TkaEmotionBreakdownSection testId={testId} attemptId={attemptId} />
 
-        <div className="getmath-card p-5">
-          <h2 className="text-base font-semibold text-[#111827]">
-            Log emosi selama tes
-          </h2>
-          <div className="mt-3 overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Waktu</TableHead>
-                  <TableHead>Label sistem</TableHead>
-                  <TableHead>Keyakinan model</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+      <div className="getmath-card p-5">
+        <h2 className="text-base font-semibold text-[#111827]">
+          Ringkasan emosi CV
+        </h2>
+        <p className="mt-1 text-xs text-[#9CA3AF]">
+          Hasil deteksi sistem
+        </p>
+        <div className="mt-3">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Label deteksi</TableHead>
+                <TableHead className="text-right">Proporsi</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {emotionRows.length === 0 && (
                 <TableRow>
                   <td
-                    colSpan={3}
+                    colSpan={2}
                     className="px-4 py-6 text-center text-sm text-[#9CA3AF]"
                   >
-                    Log emosi per waktu belum tersedia dari server.
+                    Tidak ada data emosi.
                   </td>
                 </TableRow>
-              </TableBody>
-            </Table>
-          </div>
-          <p className="mt-2 text-xs text-[#6B7280]">
-            Total {data.emotionSummary.totalSamples} sampel · durasi deteksi{" "}
-            {formatTkaDurationMs(data.emotionSummary.totalDurationMs)}
-          </p>
-          <p className="mt-1 text-xs leading-5 text-[#9CA3AF]">
-            Kamera telah dimatikan setelah tes selesai. Data emosi bukan
-            rekaman video dan tidak memengaruhi nilai TKA.
-          </p>
-          <button
-            type="button"
-            onClick={handleEmotionExport}
-            className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] px-3 py-2 text-xs font-semibold text-[#4B5563] transition hover:bg-[#F8FAFC]"
-          >
-            <DownloadIcon className="h-4 w-4" />
-            Unduh hasil dan emosi (CSV)
-          </button>
+              )}
+              {emotionRows.map((row) => (
+                <TableRow key={row.key}>
+                  <TableCell>{TKA_EMOTION_LABEL[row.key]}</TableCell>
+                  <TableCell className="text-right font-semibold">
+                    {formatTkaNumber(row.percentage)}%
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
+        <p className="mt-3 text-xs leading-5 text-[#9CA3AF]">
+          Ringkasan label pada sampel log, bukan diagnosis psikologis atau
+          penilaian kondisi siswa.
+        </p>
       </div>
     </section>
   );

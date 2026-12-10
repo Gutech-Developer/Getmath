@@ -1,6 +1,7 @@
 import type { EmotionInput, EmotionLabel } from "@/libs/emotion/types";
 import type {
   EmotionDistribution,
+  SubmitTKAEmotionBucketInput,
   TKAAnalyticsExportQuery,
   TKAQuestionDetailForTeacher,
   TKAQuestionInput,
@@ -92,6 +93,18 @@ export function computeServerOffsetMs(
 export function shouldSendEmotionBucket(emotion: EmotionInput): boolean {
   if (emotion.sampleCount <= 0) return false;
   return Object.values(emotion.distribution).some((value) => value > 0);
+}
+
+/**
+ * Menyiapkan payload bucket emosi; null jika window kosong / all-zero.
+ * questionId hanya dilampirkan bila tersedia (GS-012).
+ */
+export function buildTkaEmotionBucketInput(
+  emotion: EmotionInput,
+  questionId?: string,
+): SubmitTKAEmotionBucketInput | null {
+  if (!shouldSendEmotionBucket(emotion)) return null;
+  return questionId ? { emotion, questionId } : { emotion };
 }
 
 export type TkaQuestionDraftStatus = "empty" | "incomplete" | "complete";

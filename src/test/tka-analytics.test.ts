@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  EmotionInput,
   TKAQuestionDetailForTeacher,
   TKAStudentAttemptDetailResponse,
 } from "@/types/tka";
 import {
   buildTkaAnalyticsExportQuery,
   buildTkaAttemptCsv,
+  buildTkaEmotionBucketInput,
   formatTkaDurationMs,
   formatTkaNumberList,
   getTkaEmotionBreakdown,
@@ -21,6 +23,7 @@ const multipleChoice: TKAQuestionDetailForTeacher = {
   questionNumber: 1,
   questionType: "MULTIPLE_CHOICE",
   questionText: "2x + 3 = 11",
+  answerStatus: "CORRECT",
   isAnswered: true,
   isCorrect: true,
   isDoubtful: false,
@@ -53,6 +56,7 @@ const mcma: TKAQuestionDetailForTeacher = {
   questionNumber: 11,
   questionType: "MCMA",
   questionText: "Bilangan prima",
+  answerStatus: "WRONG",
   isAnswered: true,
   isCorrect: false,
   isDoubtful: false,
@@ -85,6 +89,7 @@ const complexTrueFalse: TKAQuestionDetailForTeacher = {
   questionNumber: 17,
   questionType: "COMPLEX_TRUE_FALSE",
   questionText: "Pernyataan bilangan prima",
+  answerStatus: "UNANSWERED",
   isAnswered: false,
   isCorrect: false,
   isDoubtful: false,
@@ -170,6 +175,48 @@ describe("TKA analytics helpers", () => {
       count: 7,
       percentage: 25,
     });
+  });
+
+  it("builds emotion bucket payload with question and skips empty windows", () => {
+    const emotion: EmotionInput = {
+      mode: "neutral",
+      distribution: {
+        neutral: 1,
+        happy: 0,
+        sad: 0,
+        angry: 0,
+        fearful: 0,
+        disgusted: 0,
+        surprised: 0,
+        unknown: 0,
+      },
+      sampleCount: 10,
+      durationMs: 5_000,
+    };
+
+    expect(buildTkaEmotionBucketInput(emotion, "q-1")).toEqual({
+      emotion,
+      questionId: "q-1",
+    });
+    expect(buildTkaEmotionBucketInput(emotion)).toEqual({ emotion });
+    expect(
+      buildTkaEmotionBucketInput({ ...emotion, sampleCount: 0 }),
+    ).toBeNull();
+    expect(
+      buildTkaEmotionBucketInput({
+        ...emotion,
+        distribution: {
+          neutral: 0,
+          happy: 0,
+          sad: 0,
+          angry: 0,
+          fearful: 0,
+          disgusted: 0,
+          surprised: 0,
+          unknown: 0,
+        },
+      }),
+    ).toBeNull();
   });
 
   it("summarizes student response versus answer key", () => {
@@ -261,11 +308,19 @@ describe("TKA analytics helpers", () => {
       wrongCount: 0,
       unansweredCount: 1,
       emotionSummary: {
+        hasEmotionData: true,
         totalBuckets: 1,
         totalSamples: 28,
         totalDurationMs: 60_000,
         participantsWithEmotion: 1,
         dominant: "neutral",
+        dominantEmotion: "neutral",
+        proportions: [
+          { label: "neutral", percentage: 65 },
+          { label: "happy", percentage: 20 },
+          { label: "sad", percentage: 10 },
+          { label: "surprised", percentage: 5 },
+        ],
         distribution: {
           neutral: 0.65,
           happy: 0.2,
