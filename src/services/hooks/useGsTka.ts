@@ -26,6 +26,8 @@ import type {
   TKAAnalyticsQuery,
   TKAAnalyticsResponse,
   TKAEditLockAcquireResult,
+  TKAEmotionBreakdownQuery,
+  TKAEmotionBreakdownResponse,
   TKAQuestionInput,
   TKAStudentAttemptDetailResponse,
   TKAStudentListResult,
@@ -382,6 +384,27 @@ export function useTkaAttemptDetail(
     queryFn: () =>
       gsGet<TKAStudentAttemptDetailResponse>(
         `/tka/${testId}/analytics/attempts/${attemptId}`,
+      ),
+    enabled: enabled && Boolean(testId) && Boolean(attemptId),
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useTkaStudentEmotionBreakdown(
+  testId: string,
+  attemptId: string,
+  params?: TKAEmotionBreakdownQuery,
+  enabled = true,
+) {
+  return useQuery<TKAEmotionBreakdownResponse, Error>({
+    queryKey: queryKeys.gsTka.attemptEmotionBreakdown(
+      testId,
+      attemptId,
+      params,
+    ),
+    queryFn: () =>
+      gsGet<TKAEmotionBreakdownResponse>(
+        `/tka/${testId}/analytics/attempts/${attemptId}/emotion-breakdown${buildQuery(params)}`,
       ),
     enabled: enabled && Boolean(testId) && Boolean(attemptId),
     staleTime: 30 * 1000,
