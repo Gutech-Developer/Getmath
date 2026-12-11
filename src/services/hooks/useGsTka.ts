@@ -3,11 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GsApiError, queryKeys } from "@/libs/api";
 import {
+  gsDownloadFile,
   gsGet,
   gsPost,
   gsRequest,
   gsTkaRequest,
 } from "@/libs/api/gsAction";
+import { buildTkaAnalyticsExportQuery } from "@/utils/tka";
 import { buildQuery } from "./helper";
 import type {
   AcquireTKAEditLockInput,
@@ -20,9 +22,12 @@ import type {
   StartTKAAttemptInput,
   SubmitTKAAttemptInput,
   SubmitTKAEmotionBucketInput,
+  TKAAnalyticsExportQuery,
   TKAAnalyticsQuery,
   TKAAnalyticsResponse,
   TKAEditLockAcquireResult,
+  TKAEmotionBreakdownQuery,
+  TKAEmotionBreakdownResponse,
   TKAQuestionInput,
   TKAStudentAttemptDetailResponse,
   TKAStudentListResult,
@@ -382,5 +387,39 @@ export function useTkaAttemptDetail(
       ),
     enabled: enabled && Boolean(testId) && Boolean(attemptId),
     staleTime: 30 * 1000,
+  });
+}
+
+export function useTkaStudentEmotionBreakdown(
+  testId: string,
+  attemptId: string,
+  params?: TKAEmotionBreakdownQuery,
+  enabled = true,
+) {
+  return useQuery<TKAEmotionBreakdownResponse, Error>({
+    queryKey: queryKeys.gsTka.attemptEmotionBreakdown(
+      testId,
+      attemptId,
+      params,
+    ),
+    queryFn: () =>
+      gsGet<TKAEmotionBreakdownResponse>(
+        `/tka/${testId}/analytics/attempts/${attemptId}/emotion-breakdown${buildQuery(params)}`,
+      ),
+    enabled: enabled && Boolean(testId) && Boolean(attemptId),
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useExportTkaAnalytics(testId: string) {
+  return useMutation<
+    { base64: string; contentType: string; filename: string },
+    Error,
+    TKAAnalyticsExportQuery | undefined
+  >({
+    mutationFn: (params) =>
+      gsDownloadFile(
+        `/tka/${testId}/analytics/export${buildTkaAnalyticsExportQuery(params)}`,
+      ),
   });
 }

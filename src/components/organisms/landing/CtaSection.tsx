@@ -28,7 +28,7 @@ export default function CtaSection() {
         ease: "power2.out",
       });
     },
-    { scope: ctaRef }
+    { scope: ctaRef },
   );
 
   return (
@@ -36,7 +36,6 @@ export default function CtaSection() {
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
         <div className="relative overflow-hidden bg-[#1F2375] border border-white/20 backdrop-blur-md rounded-[32px] px-8 py-16 md:px-12 md:py-20 text-center shadow-[rgba(31,35,117,0.18)_0px_24px_64px_0px] cta-box-animate">
           <div className="relative z-10">
-           
             <h2 className="mt-2 mb-4 font-dm-sans text-3xl sm:text-4xl md:text-5xl font-normal tracking-[-0.03em] text-white leading-tight max-w-3xl mx-auto">
               {t("cta.bannerTitle")}
             </h2>
@@ -47,17 +46,17 @@ export default function CtaSection() {
 
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
               <Link
-                href="/register"
+                href="/login"
                 className="flex h-12 w-full items-center justify-center rounded-2xl bg-white px-8 text-sm font-bold text-[#1F2375] transition-all hover:bg-amber-300 sm:w-auto shadow-md"
               >
-                {t("cta.buttonPrimary")}
+                {t("cta.buttonSecondary")}
               </Link>
-              <Link
+              {/* <Link
                 href="/login"
                 className="flex h-12 w-full items-center justify-center rounded-2xl px-8 border border-white/30 bg-white/10 text-white hover:bg-white/20 transition-all backdrop-blur-sm sm:w-auto text-sm font-medium"
               >
                 {t("cta.buttonSecondary")}
-              </Link>
+              </Link> */}
             </div>
           </div>
         </div>

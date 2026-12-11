@@ -1,5 +1,10 @@
 import type { EmotionLabel } from "@/libs/emotion/types";
-import type { TKAQuestionType, TKAStatus } from "@/types/tka";
+import type {
+  TKAAnswerStatus,
+  TKAEmotionBreakdownFilter,
+  TKAQuestionType,
+  TKAStatus,
+} from "@/types/tka";
 
 export const TKA_STATUS_LABEL: Record<TKAStatus, string> = {
   DRAFT: "Draft",
@@ -22,13 +27,29 @@ export const TKA_QUESTION_TYPE_LABEL: Record<TKAQuestionType, string> = {
   COMPLEX_TRUE_FALSE: "Benar/Salah Kompleks",
 };
 
+export const TKA_ANSWER_STATUS_LABEL: Record<TKAAnswerStatus, string> = {
+  CORRECT: "Benar",
+  WRONG: "Salah",
+  UNANSWERED: "Kosong",
+};
+
+export const TKA_EMOTION_BREAKDOWN_FILTER_LABEL: Record<
+  TKAEmotionBreakdownFilter,
+  string
+> = {
+  ALL: "Semua soal",
+  WRONG: "Jawaban salah",
+  UNANSWERED: "Tidak dijawab",
+  WRONG_OR_UNANSWERED: "Salah / kosong",
+};
+
 export const TKA_EMOTION_LABEL: Record<EmotionLabel, string> = {
   neutral: "Netral",
   happy: "Senang",
   sad: "Sedih",
   angry: "Marah",
   fearful: "Takut",
-  disgusted: "Jijik",
+  disgusted: "Sangat Tidak Suka",
   surprised: "Terkejut",
   unknown: "Tidak Terdeteksi",
 };

@@ -19,7 +19,12 @@ import type {
   ListStudentTKAsQuery,
   ListTKATestsQuery,
   TKAAnalyticsQuery,
+  TKAEmotionBreakdownQuery,
 } from "@/types/tka";
+import type {
+  SystemReachMenu,
+  SystemReachQueryParams,
+} from "@/types/jangkauanSistem";
 
 export const queryKeys = {
   // Auth
@@ -187,6 +192,16 @@ export const queryKeys = {
       [...queryKeys.gsTka.analyticsRoot(testId), params ?? {}] as const,
     attemptDetail: (testId: string, attemptId: string) =>
       [...queryKeys.gsTka.analyticsRoot(testId), "attempt", attemptId] as const,
+    attemptEmotionBreakdown: (
+      testId: string,
+      attemptId: string,
+      params?: TKAEmotionBreakdownQuery,
+    ) =>
+      [
+        ...queryKeys.gsTka.attemptDetail(testId, attemptId),
+        "emotion-breakdown",
+        params ?? {},
+      ] as const,
     studentLists: () => [...queryKeys.gsTka.all, "student", "list"] as const,
     studentList: (params?: ListStudentTKAsQuery) =>
       [...queryKeys.gsTka.studentLists(), params ?? {}] as const,
@@ -472,6 +487,15 @@ export const queryKeys = {
         "course",
         courseId,
       ] as const,
+  },
+
+  // System Reach — Admin Dashboard Analitik Jangkauan Sistem (FR-002)
+  gsSystemReach: {
+    all: ["gs", "systemReach"] as const,
+    platform: (params: SystemReachQueryParams) =>
+      [...queryKeys.gsSystemReach.all, "platform", params] as const,
+    menu: (menu: SystemReachMenu, params: SystemReachQueryParams) =>
+      [...queryKeys.gsSystemReach.all, "menu", menu, params] as const,
   },
 
   // Emotion Detection

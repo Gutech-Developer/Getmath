@@ -37,10 +37,10 @@ import {
   isTkaQuestionAnswered,
 } from "@/utils/tkaExam";
 import {
+  buildTkaEmotionBucketInput,
   computeServerOffsetMs,
   isMobileOrTabletUserAgent,
   isTkaDeviceBlockedMessage,
-  shouldSendEmotionBucket,
 } from "@/utils/tka";
 
 export default function TkaStudentExamTemplate({ testId }: { testId: string }) {
@@ -80,7 +80,8 @@ export default function TkaStudentExamTemplate({ testId }: { testId: string }) {
   const timersRef = useRef<Map<string, number>>(new Map());
   const offsetRef = useRef(0);
   const submittingRef = useRef(false);
-  const flushEmotionRef = useRef<() => void>(() => {});
+  const flushEmotionRef = useRef<(questionId?: string) => void>(() => {});
+  const activeQuestionIdRef = useRef<string | undefined>(undefined);
 
   const saveMutation = useSaveTkaAnswer(testId, session?.attemptId ?? "");
   const submitMutation = useSubmitTkaAttempt(testId, session?.attemptId ?? "");
@@ -158,6 +159,7 @@ export default function TkaStudentExamTemplate({ testId }: { testId: string }) {
     setStatementAnswers(nextStatements);
     setDoubtful(nextDoubtful);
     setActiveQuestionIndex(0);
+    activeQuestionIdRef.current = nextSession.questions[0]?.id;
     setReviewOpen(false);
     setTimeoutSummary(null);
   };
@@ -248,7 +250,7 @@ export default function TkaStudentExamTemplate({ testId }: { testId: string }) {
     dirtyRef.current.clear();
     setSavingCount(0);
 
-    flushEmotionRef.current();
+    flushEmotionRef.current(activeQuestionIdRef.current);
     emotion.stop();
 
     submitMutation.mutate(
@@ -376,20 +378,21 @@ export default function TkaStudentExamTemplate({ testId }: { testId: string }) {
     timersRef.current.set(questionId, timer);
   };
 
-  const flushEmotionBucket = () => {
+  const flushEmotionBucket = (questionId?: string) => {
     if (!session) return;
     const { result } = emotion.flushAndReset();
     if (!result) return;
     const payload = toEmotionInput(result);
-    if (!shouldSendEmotionBucket(payload)) return;
-    submitBucket.mutate({ emotion: payload });
+    const input = buildTkaEmotionBucketInput(payload, questionId);
+    if (!input) return;
+    submitBucket.mutate(input);
   };
   flushEmotionRef.current = flushEmotionBucket;
 
   useEffect(() => {
     if (!session || !emotion.ready) return;
     const timer = window.setInterval(() => {
-      flushEmotionRef.current();
+      flushEmotionRef.current(activeQuestionIdRef.current);
     }, 45_000);
     return () => window.clearInterval(timer);
   }, [emotion.ready, session]);
@@ -485,6 +488,12 @@ export default function TkaStudentExamTemplate({ testId }: { testId: string }) {
 
   const goToQuestion = (index: number) => {
     if (index < 0 || index >= session.questions.length) return;
+    const target = session.questions[index];
+    if (!target) return;
+    if (index !== safeQuestionIndex) {
+      flushEmotionRef.current(activeQuestionIdRef.current);
+    }
+    activeQuestionIdRef.current = target.id;
     setActiveQuestionIndex(index);
     setReviewOpen(false);
   };

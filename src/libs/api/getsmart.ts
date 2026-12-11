@@ -21,6 +21,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { gsLogger } from "@/utils/logger";
+import { parseExportFilename } from "@/utils/download";
 
 // ─── 1. IMPORT MODUL HTTP & HTTPS BAWAN NODE.JS ─────────────────────────────
 import HTTP from "http";
@@ -658,20 +659,12 @@ export async function gsDownloadFile(
     const contentType =
       res.headers.get("content-type") || "application/octet-stream";
 
-    const contentDisposition = res.headers.get("content-disposition") || "";
-    let filename = "download.zip";
-    const filenameMatch = contentDisposition.match(
-      /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/,
+    const filename = parseExportFilename(
+      res.headers.get("content-disposition"),
+      path.includes("/analytics/export")
+        ? "Analitik_TKA.xlsx"
+        : "download.bin",
     );
-    if (filenameMatch && filenameMatch[1]) {
-      filename = filenameMatch[1].replace(/['"]/g, "");
-    }
-    const filenameStarMatch = contentDisposition.match(
-      /filename\*=UTF-8''([^;\n]*)/,
-    );
-    if (filenameStarMatch && filenameStarMatch[1]) {
-      filename = decodeURIComponent(filenameStarMatch[1]);
-    }
 
     return {
       ok: true,

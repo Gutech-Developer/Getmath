@@ -1,9 +1,17 @@
-import type { EmotionInput } from "@/libs/emotion/types";
+import type { EmotionInput, EmotionLabel } from "@/libs/emotion/types";
 import type {
+  EmotionDistribution,
+  SubmitTKAEmotionBucketInput,
+  TKAAnalyticsExportQuery,
+  TKAQuestionDetailForTeacher,
   TKAQuestionInput,
   TKAQuestionType,
   TKAStatus,
+  TKAStudentAttemptDetailResponse,
+  TKASubmissionType,
 } from "@/types/tka";
+import { TKA_EMOTION_LABEL } from "@/constant/tka";
+import { formatDiagnosticTime } from "./classDiagnosis";
 
 const DISALLOWED_MOBILE_UA_TOKENS = [
   "iphone",
@@ -35,6 +43,34 @@ export function formatTkaNumber(value: number, digits = 2): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(digits);
 }
 
+export function formatTkaDurationMs(durationMs?: number | null): string {
+  if (durationMs === undefined || durationMs === null) return "-";
+  return formatDiagnosticTime(Math.max(0, Math.round(durationMs / 1000)));
+}
+
+export function getTkaSubmissionTypeLabel(
+  submissionType?: TKASubmissionType | null,
+): string {
+  if (submissionType === "MANUAL") return "Manual";
+  if (submissionType === "AUTO_TIMEOUT") return "Otomatis (Waktu Habis)";
+  return "-";
+}
+
+export function buildTkaAnalyticsExportQuery(
+  params?: TKAAnalyticsExportQuery,
+): string {
+  if (!params) return "";
+  const searchParams = new URLSearchParams();
+  if (params.status && params.status !== "ALL") {
+    searchParams.set("status", params.status);
+  }
+  if (params.search?.trim()) {
+    searchParams.set("search", params.search.trim());
+  }
+  const queryString = searchParams.toString();
+  return queryString ? `?${queryString}` : "";
+}
+
 export function getScoreBucketLabel(
   score: number,
 ): "0-25" | "26-50" | "51-75" | "76-100" {
@@ -57,6 +93,18 @@ export function computeServerOffsetMs(
 export function shouldSendEmotionBucket(emotion: EmotionInput): boolean {
   if (emotion.sampleCount <= 0) return false;
   return Object.values(emotion.distribution).some((value) => value > 0);
+}
+
+/**
+ * Menyiapkan payload bucket emosi; null jika window kosong / all-zero.
+ * questionId hanya dilampirkan bila tersedia (GS-012).
+ */
+export function buildTkaEmotionBucketInput(
+  emotion: EmotionInput,
+  questionId?: string,
+): SubmitTKAEmotionBucketInput | null {
+  if (!shouldSendEmotionBucket(emotion)) return null;
+  return questionId ? { emotion, questionId } : { emotion };
 }
 
 export type TkaQuestionDraftStatus = "empty" | "incomplete" | "complete";
@@ -282,4 +330,213 @@ export function formatTkaDateTime(value?: string | null): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+export function formatTkaTime(value?: string | null): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return new Intl.DateTimeFormat("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function formatTkaNumberList(numbers: number[]): string {
+  const unique = [...new Set(numbers)].sort((a, b) => a - b);
+  if (unique.length === 0) return "tidak ada";
+  if (unique.length === 1) return String(unique[0]);
+  return `${unique.slice(0, -1).join(", ")} dan ${unique[unique.length - 1]}`;
+}
+
+const TKA_EMOTION_ORDER: EmotionLabel[] = [
+  "neutral",
+  "happy",
+  "sad",
+  "angry",
+  "fearful",
+  "disgusted",
+  "surprised",
+  "unknown",
+];
+
+export interface TkaEmotionBreakdownRow {
+  key: EmotionLabel;
+  count: number;
+  percentage: number;
+}
+
+export function getTkaEmotionBreakdown(
+  distribution?: Partial<EmotionDistribution> | null,
+  total = 0,
+): TkaEmotionBreakdownRow[] {
+  return TKA_EMOTION_ORDER.map((key) => {
+    const fraction = Number(distribution?.[key] ?? 0);
+    return {
+      key,
+      count: total > 0 ? Math.round(fraction * total) : 0,
+      percentage: Math.round(fraction * 10000) / 100,
+    };
+  });
+}
+
+export interface TkaResponseSummary {
+  studentResponse: string;
+  answerKey: string;
+  statusLabel: "Benar" | "Salah" | "Tidak dijawab";
+  scoreLabel: string;
+}
+
+function summarizeOptions(
+  options: TKAQuestionDetailForTeacher["options"],
+  ids: Set<string>,
+): string {
+  const selected = (options ?? []).filter((option) => ids.has(option.id));
+  if (selected.length === 0) return "-";
+  return selected
+    .map((option) => {
+      const text = getTkaRichTextPlain(option.optionText);
+      return text ? `${option.label} · ${text}` : option.label;
+    })
+    .join(", ");
+}
+
+export function getTkaResponseSummary(
+  question: TKAQuestionDetailForTeacher,
+): TkaResponseSummary {
+  let studentResponse = "-";
+  let answerKey = "-";
+
+  if (question.questionType === "COMPLEX_TRUE_FALSE") {
+    const statements = question.statements ?? [];
+    const answerMap = new Map(
+      question.statementAnswers.map((entry) => [
+        entry.statementId,
+        entry.isTrue,
+      ]),
+    );
+    const studentParts = statements.map((statement) => {
+      const answer = answerMap.get(statement.id);
+      if (answer === undefined) return "-";
+      return answer ? "Benar" : "Salah";
+    });
+    studentResponse = studentParts.some((part) => part !== "-")
+      ? studentParts.join(", ")
+      : "Tidak dijawab";
+    answerKey = statements.length
+      ? statements.map((statement) => (statement.isTrue ? "Benar" : "Salah")).join(", ")
+      : "-";
+  } else {
+    const selectedIds = new Set(question.selectedOptionIds);
+    studentResponse = question.isAnswered
+      ? summarizeOptions(question.options, selectedIds)
+      : "Tidak dijawab";
+    answerKey = summarizeOptions(
+      question.options,
+      new Set(
+        (question.options ?? [])
+          .filter((option) => option.isCorrect)
+          .map((option) => option.id),
+      ),
+    );
+  }
+
+  return {
+    studentResponse,
+    answerKey,
+    statusLabel: !question.isAnswered
+      ? "Tidak dijawab"
+      : question.isCorrect
+        ? "Benar"
+        : "Salah",
+    scoreLabel: `${formatTkaNumber(question.pointsEarned)} / ${formatTkaNumber(question.maxPoints)}`,
+  };
+}
+
+export function buildTkaAttemptCsv(
+  data: TKAStudentAttemptDetailResponse,
+): string {
+  const rows: string[][] = [];
+  const push = (...cells: string[]) => rows.push(cells);
+
+  push("Bagian", "Item", "Nilai");
+  push("Siswa", "Nama", data.studentName);
+  push("Siswa", "NIS", data.nis ?? "-");
+  push("Tes", "Judul", data.testTitle);
+  push("Tes", "Status", data.status === "COMPLETED" ? "Selesai" : "Sedang mengerjakan");
+  push("Tes", "Waktu mulai", formatTkaDateTime(data.startedAt));
+  push("Tes", "Waktu selesai", formatTkaDateTime(data.completedAt));
+  push("Tes", "Nilai", data.score === undefined ? "-" : formatTkaNumber(data.score));
+  push("Tes", "Benar", String(data.correctCount));
+  push("Tes", "Salah", String(data.wrongCount));
+  push("Tes", "Kosong", String(data.unansweredCount));
+
+  getTkaEmotionBreakdown(
+    data.emotionSummary.distribution,
+    data.emotionSummary.totalSamples,
+  )
+    .filter((row) => row.percentage > 0)
+    .forEach((row) => {
+      push(
+        "Emosi",
+        TKA_EMOTION_LABEL[row.key],
+        `${row.count} sampel (${formatTkaNumber(row.percentage)}%)`,
+      );
+    });
+
+  data.questions.forEach((question) => {
+    const summary = getTkaResponseSummary(question);
+    const prefix = `Soal ${question.questionNumber}`;
+    push(prefix, "Tipe", question.questionType);
+    push(prefix, "Respons siswa", summary.studentResponse);
+    push(prefix, "Kunci", summary.answerKey);
+    push(prefix, "Hasil", summary.statusLabel);
+    push(prefix, "Poin", summary.scoreLabel);
+  });
+
+  const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  return `\uFEFF${rows
+    .map((row) => row.map(escapeCell).join(","))
+    .join("\r\n")}`;
+}
+
+export interface TkaQuestionTypeSummary {
+  questionType: TKAQuestionType;
+  total: number;
+  correct: number;
+  wrong: number;
+  unanswered: number;
+  accuracy: number;
+}
+
+export function summarizeTkaQuestionTypes(
+  questions: TKAQuestionDetailForTeacher[],
+): TkaQuestionTypeSummary[] {
+  const order: TKAQuestionType[] = [
+    "MULTIPLE_CHOICE",
+    "MCMA",
+    "COMPLEX_TRUE_FALSE",
+  ];
+
+  return order.map((questionType) => {
+    const items = questions.filter(
+      (question) => question.questionType === questionType,
+    );
+    const unanswered = items.filter((question) => !question.isAnswered).length;
+    const correct = items.filter((question) => question.isCorrect).length;
+    const wrong = items.filter(
+      (question) => question.isAnswered && !question.isCorrect,
+    ).length;
+    return {
+      questionType,
+      total: items.length,
+      correct,
+      wrong,
+      unanswered,
+      accuracy:
+        items.length > 0
+          ? Math.round((correct / items.length) * 10000) / 100
+          : 0,
+    };
+  });
 }

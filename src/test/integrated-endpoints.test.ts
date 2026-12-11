@@ -228,4 +228,24 @@ describe("integrated endpoint schema", () => {
     expect(dashboardEndpoints.length).toBeGreaterThanOrEqual(1);
     expect(dashboardEndpoints.map((e) => e.id)).toContain("dashboard.student");
   });
+
+  it("tracks system reach endpoint and query key factories", () => {
+    const systemReachEndpoints = integratedEndpoints.filter(
+      (e) => e.feature === "system-reach",
+    );
+    expect(systemReachEndpoints.map((e) => e.id)).toEqual(
+      expect.arrayContaining([
+        "system-reach.platform",
+        "system-reach.menu",
+        "system-reach.track-event",
+      ]),
+    );
+
+    expect(
+      queryKeys.gsSystemReach.platform({ preset: "LAST_7_DAYS" }),
+    ).toEqual(["gs", "systemReach", "platform", { preset: "LAST_7_DAYS" }]);
+    expect(
+      queryKeys.gsSystemReach.menu("tka", { preset: "TODAY" }),
+    ).toEqual(["gs", "systemReach", "menu", "tka", { preset: "TODAY" }]);
+  });
 });

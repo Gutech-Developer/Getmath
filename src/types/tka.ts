@@ -324,11 +324,18 @@ export interface SubmitTKAAttemptInput {
 
 export interface SubmitTKAEmotionBucketInput {
   emotion: EmotionInput;
+  /** Opsional (GS-012): UUID soal TKA yang sedang aktif saat window sampling berlangsung. */
+  questionId?: string;
 }
 
 export interface TKAAnalyticsQuery {
   page?: number;
   limit?: number;
+  search?: string;
+  status?: TKAAnalyticsStatusFilter;
+}
+
+export interface TKAAnalyticsExportQuery {
   search?: string;
   status?: TKAAnalyticsStatusFilter;
 }
@@ -372,13 +379,23 @@ export interface TKAQuestionStat {
   accuracyRate: number;
 }
 
+export interface TKAEmotionProportionItem {
+  label: EmotionLabel;
+  percentage: number;
+}
+
 export interface TKAEmotionAggregate {
+  hasEmotionData: boolean;
   totalBuckets: number;
   totalSamples: number;
   totalDurationMs: number;
   participantsWithEmotion: number;
   dominant: EmotionLabel;
+  /** Nullable (GS-012): null jika hasEmotionData === false. */
+  dominantEmotion: EmotionLabel | null;
   distribution: EmotionDistribution;
+  /** Daftar proporsi emosi non-zero dalam persen (0..100). */
+  proportions: TKAEmotionProportionItem[];
 }
 
 export interface TKAStudentAnalyticsRow {
@@ -411,11 +428,25 @@ export interface TKAAnalyticsResponse {
   pagination: GsPaginationMeta;
 }
 
+export type TKAAnswerStatus = "CORRECT" | "WRONG" | "UNANSWERED";
+
+export type TKAEmotionBreakdownFilter =
+  | "ALL"
+  | "WRONG"
+  | "UNANSWERED"
+  | "WRONG_OR_UNANSWERED";
+
+export interface TKAEmotionBreakdownQuery {
+  /** Default "ALL". */
+  status?: TKAEmotionBreakdownFilter;
+}
+
 export interface TKAQuestionDetailForTeacher {
   questionId: string;
   questionNumber: number;
   questionType: TKAQuestionType;
   questionText: string;
+  answerStatus: TKAAnswerStatus;
   isAnswered: boolean;
   isCorrect: boolean;
   isDoubtful: boolean;
@@ -437,13 +468,58 @@ export interface TKAStudentAttemptDetailResponse {
   status: TKAAttemptStatus;
   startedAt: string;
   completedAt?: string;
+  durationMs?: number;
   submissionType?: TKASubmissionType;
   score?: number;
   totalQuestions: number;
   pointsPerQuestion: number;
+  answeredCount: number;
   correctCount: number;
   wrongCount: number;
   unansweredCount: number;
   emotionSummary: TKAEmotionAggregate;
   questions: TKAQuestionDetailForTeacher[];
+}
+
+export interface TKAEmotionBreakdownCounts {
+  total: number;
+  correct: number;
+  wrong: number;
+  unanswered: number;
+  wrongOrUnanswered: number;
+  questionsWithEmotion: number;
+}
+
+export interface TKAQuestionEmotionBreakdownItem {
+  questionId: string;
+  questionNumber: number;
+  questionType: TKAQuestionType;
+  questionTopic: string;
+  questionText: string;
+  answerStatus: TKAAnswerStatus;
+  isAnswered: boolean;
+  isCorrect: boolean;
+  pointsEarned: number;
+  maxPoints: number;
+  hasEmotionData: boolean;
+  dominantEmotion: EmotionLabel | null;
+  sampleCount: number;
+  durationMs: number;
+  distribution: EmotionDistribution;
+  diagnosticNote: string;
+}
+
+export interface TKAEmotionBreakdownResponse {
+  attemptId: string;
+  tkaTestId: string;
+  testTitle: string;
+  studentId: string;
+  studentName: string;
+  nis?: string;
+  status: TKAAttemptStatus;
+  filter: TKAEmotionBreakdownFilter;
+  disclaimer: string;
+  counts: TKAEmotionBreakdownCounts;
+  overallEmotion: TKAEmotionAggregate;
+  items: TKAQuestionEmotionBreakdownItem[];
 }

@@ -5,6 +5,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -50,6 +51,11 @@ export default function TkaScoreDistributionChart({
           {data.map((entry, index) => (
             <Cell key={entry.label} fill={COLORS[index % COLORS.length]} />
           ))}
+          <LabelList
+            dataKey="count"
+            position="top"
+            style={{ fontSize: 11, fill: "#94A3B8" }}
+          />
         </Bar>
       </BarChart>
     </ResponsiveContainer>
